@@ -7,6 +7,7 @@ import { config } from "./config";
 import { initFirebase } from "./firebase";
 import { errorHandler, notFound } from "./middleware/errors";
 import { syncRouter } from "./routes/sync";
+import { navRouter } from "./routes/nav";
 
 export function createApp(): express.Express {
   initFirebase();
@@ -49,6 +50,9 @@ export function createApp(): express.Express {
     },
   });
 
+  // Public market data is read-only and separately cached; keep it independent
+  // from the stricter admin CAMS/Gmail sync rate limit.
+  app.use("/api", navRouter);
   app.use("/api", syncLimiter, syncRouter);
 
   app.use(notFound);
