@@ -195,6 +195,12 @@ export default function DashboardPage() {
                               : ''}
                             Folio {holding.folios.join(', ') || '—'}
                           </div>
+                          <div className={`nav-status ${holding.navAvailable ? 'is-live' : 'is-estimate'}`}>
+                            <span className="nav-status-dot" />
+                            {holding.navAvailable
+                              ? `Verified NAV · ${fmtDate(holding.navDate ?? null)}`
+                              : 'NAV unavailable · estimated at average cost'}
+                          </div>
                         </div>
                         <div style={{ textAlign: 'right' }}>
                           <div style={{ fontWeight: 750 }}>
