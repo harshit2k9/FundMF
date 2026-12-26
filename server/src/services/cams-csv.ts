@@ -314,6 +314,11 @@ function mapTransactionType(rawType: string): TransactionType {
   const value = normalizeToken(rawType);
   if (!value) return "Other";
 
+  // KFintech uses "Lateral Shift Out" for an inter-scheme transfer.
+  // It is an outflow from this holding just like "Switch Over Out".
+  if (value.includes("lateral shift") && value.includes("out")) {
+    return "Switch-Out";
+  }
   if (value.includes("switch") || value.includes("switching")) {
     if (value.includes("out")) return "Switch-Out";
     if (value.includes("in")) return "Switch-In";
@@ -685,10 +690,15 @@ export function mapTransactionRow(
   // money and no units.
   if (amount === 0 && units === 0) return { transaction: null, unmapped: false };
 
-  // Rejected / reversed rows never reach the ledger. CAMS uses Y/N in some
-  // reports and CONFIRMED/REJECTED in others, so only explicit rejections are
-  // dropped.
-  if (isRejectedStatus(readField(row, "status"))) {
+  const rawType = readField(row, "type");
+
+  // Some CAMS tapes mark rejected transactions with TRDESC text while the
+  // generic TRNSTAT column still says "Y". Drop those explicitly: their
+  // signed units must never enter the holdings ledger.
+  if (
+    isRejectedStatus(readField(row, "status")) ||
+    /\brejection\b|\brejected\b/i.test(rawType)
+  ) {
     return { transaction: null, unmapped: false };
   }
 
@@ -699,7 +709,6 @@ export function mapTransactionRow(
   const date = parseDate(readField(row, "date"));
   if (!date) return { transaction: null, unmapped: false };
 
-  const rawType = readField(row, "type");
   const kind = mapTransactionType(rawType);
   const schemeName =
     readField(row, "schemeName") ||
