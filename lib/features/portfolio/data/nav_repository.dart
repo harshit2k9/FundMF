@@ -27,6 +27,7 @@ class NavRepository {
   final Map<String, Future<int?>> _codeLookups = <String, Future<int?>>{};
 
   static final DateFormat _mfApiDate = DateFormat('dd-MM-yyyy');
+  static Future<dynamic>? _catalogueFuture;
 
   /// Words that describe the plan rather than the fund, so they are ignored
   /// when matching a CAMS scheme name against MFAPI results.
@@ -169,14 +170,20 @@ class NavRepository {
     // /search endpoint is only a small substring result set and misses many
     // abbreviated CAMS names which are present in the full catalogue.
     try {
-      final response = await _client
+      _catalogueFuture ??= _client
           .get(Uri.parse(AppConstants.mfApiBaseUrl))
-          .timeout(const Duration(seconds: 30));
-      if (response.statusCode == 200) {
-        final code = _bestMatch(schemeName, jsonDecode(response.body));
-        if (code != null) return code;
-      }
+          .timeout(const Duration(seconds: 30))
+          .then((response) {
+            if (response.statusCode != 200) {
+              throw Exception('MFAPI catalogue unavailable');
+            }
+            return jsonDecode(response.body);
+          });
+      final catalogue = await _catalogueFuture!;
+      final code = _bestMatch(schemeName, catalogue);
+      if (code != null) return code;
     } catch (_) {
+      _catalogueFuture = null;
       // Fall through to the smaller search endpoint.
     }
 
@@ -225,9 +232,17 @@ class NavRepository {
 
       final candidateTokens = _tokens(name).toSet();
       final overlap = target.intersection(candidateTokens).length;
-      if (overlap == 0) continue;
+      if (overlap < 2) continue;
 
       final candidate = name.toLowerCase();
+      // Never cross Direct/Regular or Growth/IDCW variants.
+      if (lower.contains('direct') && !candidate.contains('direct')) continue;
+      if (!lower.contains('direct') && candidate.contains('direct')) continue;
+      if (wantGrowth &&
+          RegExp(r'idcw|dividend|payout|reinvestment').hasMatch(candidate)) {
+        continue;
+      }
+      if (!wantGrowth && candidate.contains('growth')) continue;
       var score = overlap * 10;
       if (wantRegular && candidate.contains('regular')) score += 6;
       if (!wantRegular && candidate.contains('direct')) score += 6;
