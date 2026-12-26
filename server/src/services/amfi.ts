@@ -15,6 +15,9 @@ import type { ParsedTransaction } from "../types";
  * only once.
  */
 const CACHE_DOCUMENT = "settings/amfi_codes";
+// Bump when scheme matching rules change so old, potentially incorrect codes
+// are not trusted indefinitely after a CAMS re-sync.
+const AMFI_CACHE_VERSION = 2;
 const MFAPI_BASE = "https://api.mfapi.in/mf";
 const CATALOGUE_TIMEOUT_MS = 60_000;
 const SEARCH_TIMEOUT_MS = 8000;
@@ -352,8 +355,13 @@ export class AmfiCodeResolver {
     const resolver = new AmfiCodeResolver();
     try {
       const snapshot = await firestore().doc(CACHE_DOCUMENT).get();
-      const stored = snapshot.data()?.codes;
-      if (stored && typeof stored === "object") {
+      const data = snapshot.data();
+      const stored = data?.codes;
+      // A cached mapping is only reusable under the exact matcher version
+      // that created it. Otherwise CAMS re-sync must rebuild mappings against
+      // the current full AMFI catalogue.
+      if (data?.cacheVersion === AMFI_CACHE_VERSION &&
+          stored && typeof stored === "object") {
         for (const [name, code] of Object.entries(stored as Record<string, unknown>)) {
           const parsed = Number(code);
           if (Number.isFinite(parsed) && parsed > 0) {
@@ -405,6 +413,7 @@ export class AmfiCodeResolver {
         .doc(CACHE_DOCUMENT)
         .set(
           {
+            cacheVersion: AMFI_CACHE_VERSION,
             codes,
             count: entries.length,
             updatedAt: FieldValue.serverTimestamp(),
