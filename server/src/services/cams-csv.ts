@@ -666,6 +666,8 @@ export function parseFolioMaster(
 
 export interface MappedRow {
   transaction: ParsedTransaction | null;
+  /** Existing ledger id to remove when a statement row is explicitly rejected. */
+  rejectedTransactionId?: string;
   /** True when the row is a real transaction whose folio is not in the master. */
   unmapped: boolean;
 }
@@ -699,7 +701,14 @@ export function mapTransactionRow(
     isRejectedStatus(readField(row, "status")) ||
     /\brejection\b|\brejected\b/i.test(rawType)
   ) {
-    return { transaction: null, unmapped: false };
+    const rejectedNumber = sanitizeId(readField(row, "transactionId"));
+    return {
+      transaction: null,
+      unmapped: false,
+      rejectedTransactionId: rejectedNumber
+        ? sanitizeId(`${amcCode || "AMC"}-${rejectedNumber}`)
+        : undefined,
+    };
   }
 
   const account = directory.find(amcCode, folioNumber);
