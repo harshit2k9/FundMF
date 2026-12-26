@@ -10,6 +10,7 @@ const codeCache = new Map<number, Cached>();
 const nameCache = new Map<string, Cached>();
 const inFlight = new Map<number, Promise<NavQuote | null>>();
 const codeLookups = new Map<string, Promise<number | null>>();
+let cataloguePromise: Promise<unknown> | null = null;
 
 const tokens = (name: string): string[] => {
   let cleaned = name.toLowerCase();
@@ -124,18 +125,25 @@ function bestMatch(schemeName: string, body: unknown): number | null {
 }
 
 async function searchSchemeCode(schemeName: string): Promise<number | null> {
+  // Search the complete AMFI catalogue, not MFAPI's small substring result
+  // set. CAMS abbreviations and legacy scheme names can be missing from
+  // literal search results even when the matching AMFI scheme exists.
+  try {
+    cataloguePromise ??= requestJson(API_BASE_PUBLIC_URL);
+    const catalogue = await cataloguePromise;
+    const code = bestMatch(schemeName, catalogue);
+    if (code != null) return code;
+  } catch {
+    cataloguePromise = null;
+  }
   const words = tokens(schemeName);
-  if (!words.length) return null;
-  const queries = [...new Set([words.slice(0,8).join(' '), words.slice(0,5).join(' ')])].filter(Boolean);
-  for (const query of queries) {
+  for (const query of [...new Set([words.slice(0, 8).join(' '), words.slice(0, 5).join(' ')])].filter(Boolean)) {
     const url = new URL(`${API_BASE_PUBLIC_URL}/search`);
     url.searchParams.set('q', query);
     try {
       const code = bestMatch(schemeName, await requestJson(url.toString()));
       if (code != null) return code;
-    } catch {
-      // Try the shorter query after a transient/failed first request.
-    }
+    } catch { /* Try the next fallback query. */ }
   }
   return null;
 }
