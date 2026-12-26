@@ -283,6 +283,41 @@ class NavRepository {
   }
 
   Future<NavQuote?> _fetch(int schemeCode) async {
+    // Official AMFI daily NAV snapshot through FundMF's cached backend proxy.
+    // This is independent of CAMS transaction ingestion and needs no API key.
+    try {
+      final uri = Uri.parse('${AppConstants.apiBaseUrl}/api/nav/latest')
+          .replace(queryParameters: <String, String>{
+        'codes': schemeCode.toString(),
+      });
+      final response = await _client
+          .get(uri, headers: const {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 25));
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body);
+        final quotes = body is Map ? body['quotes'] : null;
+        if (quotes is List) {
+          for (final item in quotes) {
+            if (item is! Map || item['schemeCode'] != schemeCode) continue;
+            final nav = double.tryParse((item['nav'] ?? '').toString());
+            final date = DateTime.tryParse((item['date'] ?? '').toString());
+            if (nav == null || nav <= 0 || date == null) continue;
+            final quote = NavQuote(
+              schemeCode: schemeCode,
+              schemeName: (item['schemeName'] ?? '').toString(),
+              fundHouse: '',
+              nav: nav,
+              date: date,
+            );
+            _cache[schemeCode] = _CachedNav(quote);
+            return quote;
+          }
+        }
+      }
+    } catch (_) {
+      // AMFI proxy unavailable: use MFAPI as a free fallback.
+    }
+
     try {
       final response = await _client
           .get(Uri.parse('${AppConstants.mfApiBaseUrl}/$schemeCode'))
@@ -291,11 +326,9 @@ class NavRepository {
 
       final body = jsonDecode(response.body);
       if (body is! Map<String, dynamic>) return null;
-
       final meta = body['meta'];
       final data = body['data'];
       if (data is! List || data.isEmpty) return null;
-
       final latest = data.first;
       if (latest is! Map) return null;
 
@@ -315,7 +348,6 @@ class NavRepository {
       _cache[schemeCode] = _CachedNav(quote);
       return quote;
     } catch (_) {
-      // Offline or malformed payload: keep the portfolio usable without a NAV.
       return null;
     }
   }
