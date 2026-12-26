@@ -108,8 +108,13 @@ function bestMatch(schemeName: string, body: unknown): number | null {
     const candidateTokens = new Set(tokens(candidate.schemeName));
     let overlap = 0;
     for (const token of target) if (candidateTokens.has(token)) overlap++;
-    if (!overlap) continue;
+    if (overlap < 2) continue;
     const name = candidate.schemeName.toLowerCase();
+    // Plan and option are part of the product identity, not cosmetic text.
+    if (lower.includes('direct') && !name.includes('direct')) continue;
+    if (!lower.includes('direct') && name.includes('direct')) continue;
+    if (wantGrowth && /(idcw|dividend|payout|reinvestment)/.test(name)) continue;
+    if (!wantGrowth && /(growth)/.test(name)) continue;
     let score = overlap * 10;
     if (wantRegular && name.includes('regular')) score += 6;
     if (!wantRegular && name.includes('direct')) score += 6;
