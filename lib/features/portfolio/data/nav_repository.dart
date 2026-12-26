@@ -165,15 +165,27 @@ class NavRepository {
   }
 
   Future<int?> _searchSchemeCode(String schemeName) async {
+    // Load the complete MFAPI catalogue once per repository instance. Its
+    // /search endpoint is only a small substring result set and misses many
+    // abbreviated CAMS names which are present in the full catalogue.
+    try {
+      final response = await _client
+          .get(Uri.parse(AppConstants.mfApiBaseUrl))
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode == 200) {
+        final code = _bestMatch(schemeName, jsonDecode(response.body));
+        if (code != null) return code;
+      }
+    } catch (_) {
+      // Fall through to the smaller search endpoint.
+    }
+
     final tokens = _tokens(schemeName);
     if (tokens.isEmpty) return null;
-
-    final queries = <String>{
+    for (final query in <String>{
       tokens.take(8).join(' '),
       tokens.take(5).join(' '),
-    }.where((query) => query.isNotEmpty);
-
-    for (final query in queries) {
+    }.where((query) => query.isNotEmpty)) {
       final uri = Uri.parse('${AppConstants.mfApiBaseUrl}/search')
           .replace(queryParameters: <String, String>{'q': query});
       try {
@@ -181,15 +193,12 @@ class NavRepository {
             .get(uri)
             .timeout(const Duration(seconds: 12));
         if (response.statusCode != 200) continue;
-
         final code = _bestMatch(schemeName, jsonDecode(response.body));
         if (code != null) return code;
       } catch (_) {
-        // Offline or malformed payload: try again on the next dashboard load.
-        return null;
+        // The next portfolio refresh retries the request.
       }
     }
-
     return null;
   }
 
