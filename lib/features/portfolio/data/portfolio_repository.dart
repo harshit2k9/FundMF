@@ -38,37 +38,41 @@ class PortfolioRepository {
     };
     final quotes = await _navs.latestNavBatch(codes);
 
-    final navByKey = <String, NavQuote>{
-      for (final quote in quotes.values)
-        PortfolioCalculator.schemeKeyForCode(quote.schemeCode): quote,
-    };
-
-    // The CAMS R9/R10 feed carries only the RTA scheme code, so these rows
-    // have no AMFI code. Resolve it from the scheme name to keep live
-    // valuation and P&L working.
-    final uncodedNames = <String>{
-      for (final transaction in transactions)
-        if (transaction.schemeCode <= 0 &&
-            transaction.schemeName.trim().isNotEmpty)
-          transaction.schemeName,
-    };
-
-    if (uncodedNames.isNotEmpty) {
-      final namedQuotes = await Future.wait(
-        uncodedNames.map(
-          (name) async => MapEntry<String, NavQuote?>(
-            name,
-            await _navs.latestNavForName(name),
-          ),
-        ),
-      );
-
-      for (final entry in namedQuotes) {
-        final quote = entry.value;
-        if (quote == null) continue;
-        navByKey[PortfolioCalculator.schemeKeyForName(entry.key)] = quote;
-      }
+    // Resolve by holding key. A positive code is not proof that it is an AMFI
+    // code: older CAMS imports sometimes persisted RTA codes, and a valid
+    // MFAPI response can still belong to an unrelated scheme. Verify the
+    // returned scheme identity before using it, then fall back to name search.
+    final holdings = <String, FundTransaction>{};
+    for (final transaction in transactions) {
+      holdings.putIfAbsent(PortfolioCalculator.schemeKeyOf(transaction), () => transaction);
     }
+
+    final resolved = await Future.wait(
+      holdings.entries.map((entry) async {
+        final transaction = entry.value;
+        final codeQuote = transaction.schemeCode > 0
+            ? quotes[transaction.schemeCode]
+            : null;
+        if (codeQuote != null &&
+            _navs.matchesSchemeName(transaction.schemeName, codeQuote)) {
+          return MapEntry<String, NavQuote?>(entry.key, codeQuote);
+        }
+
+        final nameQuote = transaction.schemeName.trim().isEmpty
+            ? null
+            : await _navs.latestNavForName(transaction.schemeName);
+        if (nameQuote != null &&
+            _navs.matchesSchemeName(transaction.schemeName, nameQuote)) {
+          return MapEntry<String, NavQuote?>(entry.key, nameQuote);
+        }
+        return MapEntry<String, NavQuote?>(entry.key, null);
+      }),
+    );
+
+    final navByKey = <String, NavQuote>{
+      for (final entry in resolved)
+        if (entry.value != null) entry.key: entry.value!,
+    };
 
     return _calculator.calculate(
       transactions: transactions,
