@@ -23,7 +23,7 @@ let catalogueCache: CatalogueCache | null = null;
 let pendingFetch: Promise<Map<number, AmfiNavQuote>> | null = null;
 
 function parseAmfiDate(value: string): string | null {
-  const match = /^(\\d{1,2})-([A-Za-z]{3})-(\\d{4})$/.exec(value.trim());
+  const match = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(value.trim());
   if (!match) return null;
   const months = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
   const month = months.indexOf(match[2].toLowerCase());
@@ -37,7 +37,7 @@ function parseAmfiDate(value: string): string | null {
 
 function parseCatalogue(text: string): Map<number, AmfiNavQuote> {
   const result = new Map<number, AmfiNavQuote>();
-  for (const line of text.replace(/^\\uFEFF/, "").split(/\\r?\\n/)) {
+  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const fields = line.split(";");
     if (fields.length < 6) continue;
     const schemeCode = Number(fields[0].trim());
