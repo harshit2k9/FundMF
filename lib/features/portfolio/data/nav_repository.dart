@@ -54,6 +54,31 @@ class NavRepository {
 
   static final RegExp _wordSplit = RegExp(r'[^a-z0-9]+');
 
+  /// Checks that a numeric-code response is actually the requested scheme.
+  /// AMFI codes and CAMS/RTA codes are not interchangeable; accepting a valid
+  /// response for the wrong scheme produces plausible but incorrect P&L.
+  bool matchesSchemeName(String expectedName, NavQuote quote) {
+    final expected = expectedName.toLowerCase();
+    final actual = quote.schemeName.toLowerCase();
+    final target = _tokens(expectedName).toSet();
+    final candidate = _tokens(quote.schemeName).toSet();
+    final overlap = target.intersection(candidate).length;
+    if (overlap < 2) return false;
+
+    if (expected.contains('direct') && actual.contains('regular')) return false;
+    if ((expected.contains('regular') || !expected.contains('direct')) &&
+        actual.contains('direct')) return false;
+    if ((expected.contains('growth') || !expected.contains('idcw')) &&
+        (actual.contains('idcw') || actual.contains('dividend'))) {
+      return false;
+    }
+    if ((expected.contains('idcw') || expected.contains('dividend')) &&
+        actual.contains('growth')) {
+      return false;
+    }
+    return true;
+  }
+
   /// Returns the latest quote, or null when the scheme is unknown/offline.
   Future<NavQuote?> latestNav(int schemeCode) async {
     if (schemeCode <= 0) return null;
