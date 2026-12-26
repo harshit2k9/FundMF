@@ -1,4 +1,4 @@
-import { API_BASE_PUBLIC_URL } from './firebase';
+import { API_BASE_PUBLIC_URL, API_BASE_URL } from './firebase';
 import type { NavQuote } from './types';
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
@@ -41,6 +41,30 @@ async function requestJson(url: string): Promise<unknown> {
 }
 
 async function fetchCode(schemeCode: number): Promise<NavQuote | null> {
+  // Official AMFI daily file is the primary source. CAMS sync is not involved:
+  // this endpoint reads the current NAV snapshot directly from AMFI.
+  try {
+    const url = new URL(`${API_BASE_URL}/api/nav/latest`);
+    url.searchParams.set('codes', String(schemeCode));
+    const body = await requestJson(url.toString()) as {
+      quotes?: Array<{ schemeCode?: number; schemeName?: string; nav?: number; date?: string }>;
+    };
+    const quote = body.quotes?.find((item) => item.schemeCode === schemeCode);
+    const nav = Number(quote?.nav);
+    const date = quote?.date ? new Date(quote.date) : null;
+    if (quote && Number.isFinite(nav) && nav > 0 && date && !Number.isNaN(date.getTime())) {
+      return {
+        schemeCode,
+        schemeName: String(quote.schemeName ?? ''),
+        fundHouse: '',
+        nav,
+        date,
+      };
+    }
+  } catch {
+    // Fall back to MFAPI if AMFI or the FundMF proxy is temporarily unavailable.
+  }
+
   try {
     const body = await requestJson(`${API_BASE_PUBLIC_URL}/${schemeCode}`) as {
       meta?: { scheme_name?: string; fund_house?: string };
@@ -59,7 +83,6 @@ async function fetchCode(schemeCode: number): Promise<NavQuote | null> {
       date,
     };
   } catch {
-    // A transient outage must not be cached as a valid empty quote.
     return null;
   }
 }
