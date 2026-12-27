@@ -43,10 +43,8 @@ export function EmptyState({
 }) {
   return (
     <div className="empty">
-      <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--navy)', marginBottom: 6 }}>
-        {title}
-      </div>
-      {children}
+      <div className="empty-title">{title}</div>
+      {children ? <div className="small">{children}</div> : null}
     </div>
   );
 }
@@ -65,6 +63,38 @@ export function Field({
       <label>{label}</label>
       {children}
       {error ? <span className="input-error">{error}</span> : null}
+    </div>
+  );
+}
+
+export function Modal({
+  title,
+  onClose,
+  children,
+  ariaLabel,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  ariaLabel?: string;
+}) {
+  return (
+    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={ariaLabel ?? title}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="row-between" style={{ marginBottom: 14 }}>
+          <h3 className="modal-title">{title}</h3>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        {children}
+      </div>
     </div>
   );
 }

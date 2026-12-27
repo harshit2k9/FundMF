@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { Shell, investorNav } from '../components/Shell';
-import { EmptyState, Loading } from '../components/ui';
+import { EmptyState, Loading, Modal } from '../components/ui';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { useAuth } from '../lib/auth';
 import { watchTransactionsForPan } from '../lib/data';
@@ -127,56 +127,63 @@ export default function TransactionsPage() {
     <Shell
       items={investorNav}
       title="Transactions"
-      subtitle={`${filtered.length} of ${transactions.length} CAMS rows`}
+      subtitle={`${filtered.length} of ${transactions.length} statement rows`}
       actions={
         <button
           type="button"
-          className="btn btn-ghost btn-sm"
+          className="btn btn-outline btn-sm"
           onClick={exportCsv}
           disabled={filtered.length === 0}
         >
-          ⤓ Export CSV
+          ↓ Export CSV
         </button>
       }
     >
       <div className="stack" style={{ gap: 16 }}>
-        <div className="stats">
-          <div className="stat">
-            <span>Money in</span>
-            <strong className="gain">{fmtCurrency(totals.invested)}</strong>
+        <div className="metrics">
+          <div className="metric">
+            <span className="metric-label">Money in</span>
+            <span className="metric-value gain">{fmtCurrency(totals.invested)}</span>
+            <span className="metric-hint">Purchases, SIPs and switch-ins</span>
           </div>
-          <div className="stat">
-            <span>Money out</span>
-            <strong className="loss">{fmtCurrency(totals.redeemed)}</strong>
+          <div className="metric">
+            <span className="metric-label">Money out</span>
+            <span className="metric-value loss">{fmtCurrency(totals.redeemed)}</span>
+            <span className="metric-hint">Redemptions and switch-outs</span>
           </div>
-          <div className="stat">
-            <span>Rows</span>
-            <strong>{filtered.length}</strong>
+          <div className="metric">
+            <span className="metric-label">Rows shown</span>
+            <span className="metric-value">{filtered.length}</span>
+            <span className="metric-hint">of {transactions.length} total</span>
+          </div>
+          <div className="metric">
+            <span className="metric-label">Statement rows</span>
+            <span className="metric-value">{transactions.length}</span>
+            <span className="metric-hint">CAMS and KFintech</span>
           </div>
         </div>
 
-        <div className="card" style={{ padding: 12 }}>
-          <div className="row wrap" style={{ gap: 10 }}>
-            <input
-              className="input grow"
-              style={{ minWidth: 180 }}
-              placeholder="Search scheme or folio…"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <select
-              className="select"
-              style={{ maxWidth: 190 }}
-              value={kind}
-              onChange={(event) => setKind(event.target.value as TransactionKind | 'All')}
-            >
-              {KINDS.map((option) => (
-                <option key={option} value={option}>
-                  {option === 'All' ? 'All transaction types' : option}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="toolbar">
+          <input
+            className="input grow"
+            style={{ minWidth: 180, flex: '2 1 240px' }}
+            placeholder="Search scheme, folio or type…"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          <select
+            className="select"
+            style={{ maxWidth: 210, flex: '1 1 160px' }}
+            value={kind}
+            onChange={(event) => setKind(event.target.value as TransactionKind | 'All')}
+            aria-label="Transaction type"
+          >
+            {KINDS.map((option) => (
+              <option key={option} value={option}>
+                {option === 'All' ? 'All transaction types' : option}
+              </option>
+            ))}
+          </select>
         </div>
 
         {loading ? <Loading label="Loading statements…" /> : null}
@@ -192,39 +199,25 @@ export default function TransactionsPage() {
         ) : null}
 
         {!loading && filtered.length > 0 && isMobile ? (
-          <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+          <div className="tx-list">
             {filtered.map((transaction) => (
               <button
                 key={transaction.id}
                 type="button"
-                className="tx-row"
+                className="tx-item"
                 onClick={() => setSelected(transaction)}
               >
                 <span className={`tx-icon ${isInflow(transaction.kind) ? 'in' : 'out'}`}>
                   {isInflow(transaction.kind) ? '↓' : '↑'}
                 </span>
                 <span className="grow" style={{ minWidth: 0 }}>
-                  <span
-                    style={{
-                      display: 'block',
-                      fontSize: 13,
-                      fontWeight: 650,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {transaction.schemeName}
-                  </span>
-                  <span className="tiny muted">
+                  <span className="tx-title">{transaction.schemeName}</span>
+                  <span className="tx-sub">
                     {fmtDate(transaction.transactionDate)} · {transaction.kind} ·{' '}
                     {fmtUnits(transaction.units)} u
                   </span>
                 </span>
-                <span
-                  className={`small ${isInflow(transaction.kind) ? 'gain' : 'loss'}`}
-                  style={{ fontWeight: 700, whiteSpace: 'nowrap' }}
-                >
+                <span className={`tx-amount ${isInflow(transaction.kind) ? 'gain' : 'loss'}`}>
                   {isInflow(transaction.kind) ? '+' : '−'}
                   {fmtCurrency(transaction.amount)}
                 </span>
@@ -251,19 +244,23 @@ export default function TransactionsPage() {
               <tbody>
                 {filtered.map((transaction) => (
                   <tr key={transaction.id}>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      {fmtDate(transaction.transactionDate)}
+                    <td className="nowrap">{fmtDate(transaction.transactionDate)}</td>
+                    <td style={{ maxWidth: 320 }}>
+                      <div style={{ fontWeight: 600 }}>{transaction.schemeName}</div>
                     </td>
-                    <td style={{ maxWidth: 320 }}>{transaction.schemeName}</td>
                     <td className="muted small">{transaction.folioNumber || '—'}</td>
                     <td>
-                      <span className={`badge ${isInflow(transaction.kind) ? 'success' : 'neutral'}`}>
+                      <span
+                        className={`badge ${isInflow(transaction.kind) ? 'success' : 'neutral'}`}
+                      >
                         {transaction.kind}
                       </span>
                     </td>
                     <td className={`num ${isInflow(transaction.kind) ? 'gain' : 'loss'}`}>
-                      {isInflow(transaction.kind) ? '+' : '−'}
-                      {fmtCurrency(transaction.amount)}
+                      <strong>
+                        {isInflow(transaction.kind) ? '+' : '−'}
+                        {fmtCurrency(transaction.amount)}
+                      </strong>
                     </td>
                     <td className="num">{fmtUnits(transaction.units)}</td>
                     <td className="num">{fmtNav(transaction.purchaseNav)}</td>
@@ -285,84 +282,61 @@ export default function TransactionsPage() {
       </div>
 
       {selected ? (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={() => setSelected(null)}
-        >
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Transaction details"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="row-between" style={{ marginBottom: 14 }}>
-              <h3 style={{ fontSize: 16 }}>Transaction detail</h3>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setSelected(null)}
-              >
-                Close
-              </button>
+        <Modal title="Transaction detail" onClose={() => setSelected(null)}>
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontWeight: 600, lineHeight: 1.4 }}>{selected.schemeName}</div>
+            <div className="tiny muted">
+              {selected.schemeCode > 0
+                ? `Stored scheme code ${selected.schemeCode}`
+                : 'No scheme code stored'}
             </div>
+          </div>
 
-            <div style={{ marginBottom: 12 }}>
-              <div style={{ fontWeight: 700, lineHeight: 1.35 }}>
-                {selected.schemeName}
-              </div>
-              <div className="tiny muted">
-                {selected.schemeCode > 0
-                  ? `Stored scheme code ${selected.schemeCode}`
-                  : 'No scheme code stored'}
-              </div>
-            </div>
-
-            <div className="modal-row">
+          <div className="info-list" style={{ padding: '2px 14px' }}>
+            <div className="info-row">
               <span>Type</span>
               <strong>{selected.rawType || selected.kind}</strong>
             </div>
-            <div className="modal-row">
+            <div className="info-row">
               <span>Date</span>
               <strong>{fmtDate(selected.transactionDate)}</strong>
             </div>
-            <div className="modal-row">
+            <div className="info-row">
               <span>Amount</span>
               <strong className={changeClass(isInflow(selected.kind) ? 1 : -1)}>
                 {isInflow(selected.kind) ? '+' : '−'}
                 {fmtCurrency(selected.amount)}
               </strong>
             </div>
-            <div className="modal-row">
+            <div className="info-row">
               <span>Units</span>
               <strong>{fmtUnits(selected.units)}</strong>
             </div>
-            <div className="modal-row">
+            <div className="info-row">
               <span>NAV</span>
               <strong>{fmtNav(selected.purchaseNav)}</strong>
             </div>
-            <div className="modal-row">
+            <div className="info-row">
               <span>Folio</span>
               <strong>{selected.folioNumber || '—'}</strong>
             </div>
-            <div className="modal-row">
+            <div className="info-row">
               <span>PAN</span>
               <strong>{selected.pan}</strong>
             </div>
-            <div className="modal-row">
+            <div className="info-row">
               <span>Transaction ID</span>
               <strong className="small">{selected.transactionId}</strong>
             </div>
-            <div className="modal-row">
-              <span>Net units change</span>
+            <div className="info-row">
+              <span>Net units</span>
               <strong className={changeClass(isInflow(selected.kind) ? 1 : -1)}>
                 {isInflow(selected.kind) ? '+' : '−'}
                 {fmtUnits(selected.units)}
               </strong>
             </div>
           </div>
-        </div>
+        </Modal>
       ) : null}
     </Shell>
   );

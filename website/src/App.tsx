@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { Loading } from './components/ui';
 import { useAuth } from './lib/auth';
 import DashboardPage from './pages/Dashboard';
+import LandingPage from './pages/Landing';
 import LoginPage from './pages/Login';
 import PendingPage from './pages/Pending';
 import ProfilePage from './pages/Profile';
@@ -14,11 +15,15 @@ import AdminClientDetailPage from './pages/admin/ClientDetail';
 import AdminClientsPage from './pages/admin/Clients';
 import AdminSyncPage from './pages/admin/Sync';
 
-/** Landing route for the resolved session. */
-function HomeRedirect() {
+/** Landing page for visitors, dashboard/admin for signed-in users. */
+function Home() {
   const { status } = useAuth();
   if (status === 'admin') return <Navigate to="/admin/clients" replace />;
-  return <Navigate to="/dashboard" replace />;
+  if (status === 'active') return <Navigate to="/dashboard" replace />;
+  if (status === 'pendingApproval' || status === 'unprovisioned') {
+    return <Navigate to="/pending" replace />;
+  }
+  return <LandingPage />;
 }
 
 function InvestorOnly({ children }: { children: ReactElement }) {
@@ -73,7 +78,7 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/" element={<HomeRedirect />} />
+      <Route path="/" element={<Home />} />
 
       <Route
         path="/login"

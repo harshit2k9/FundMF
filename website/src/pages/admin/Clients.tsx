@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Shell, adminNav } from '../../components/Shell';
-import { AccountBadge, EmptyState, Field, Loading } from '../../components/ui';
+import { AccountBadge, EmptyState, Field, Loading, Modal } from '../../components/ui';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import {
   createProfile,
@@ -11,7 +11,14 @@ import {
   updateProfile,
   watchAllProfiles,
 } from '../../lib/data';
-import { changeClass, fmtCurrency, fmtDate, fmtSignedCurrency, initials, maskPan } from '../../lib/format';
+import {
+  changeClass,
+  fmtCurrency,
+  fmtDate,
+  fmtSignedCurrency,
+  initials,
+  maskPan,
+} from '../../lib/format';
 import { normalizeEmail } from '../../lib/validators';
 import {
   validateEmail,
@@ -44,11 +51,7 @@ export default function AdminClientsPage() {
   const isMobile = useIsMobile();
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
-  const [aum, setAum] = useState({
-    invested: 0,
-    current: 0,
-    pnl: 0,
-  });
+  const [aum, setAum] = useState({ invested: 0, current: 0, pnl: 0 });
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<UserProfile | null>(null);
@@ -201,30 +204,34 @@ export default function AdminClientsPage() {
       }
     >
       <div className="stack" style={{ gap: 16 }}>
-        <div className="stats">
-          <div className="stat">
-            <span>Clients</span>
-            <strong>{profiles.length}</strong>
+        <div className="metrics">
+          <div className="metric">
+            <span className="metric-label">Clients</span>
+            <span className="metric-value">{profiles.length}</span>
+            <span className="metric-hint">Provisioned profiles</span>
           </div>
-          <div className="stat">
-            <span>Total invested</span>
-            <strong>{fmtCurrency(aum.invested)}</strong>
+          <div className="metric">
+            <span className="metric-label">Total invested</span>
+            <span className="metric-value">{fmtCurrency(aum.invested)}</span>
+            <span className="metric-hint">Across all clients</span>
           </div>
-          <div className="stat">
-            <span>Total AUM</span>
-            <strong>{fmtCurrency(aum.current)}</strong>
+          <div className="metric">
+            <span className="metric-label">Total AUM</span>
+            <span className="metric-value">{fmtCurrency(aum.current)}</span>
+            <span className="metric-hint">Live AMFI valuation</span>
           </div>
-          <div className="stat">
-            <span>Total P&amp;L</span>
-            <strong className={changeClass(aum.pnl)}>
+          <div className="metric">
+            <span className="metric-label">Total P&amp;L</span>
+            <span className={`metric-value ${changeClass(aum.pnl)}`}>
               {fmtSignedCurrency(aum.pnl)}
-            </strong>
+            </span>
+            <span className="metric-hint">Absolute gain or loss</span>
           </div>
         </div>
 
-        <div className="card" style={{ padding: 12 }}>
+        <div className="toolbar">
           <input
-            className="input"
+            className="input grow"
             placeholder="Search by name, email, PAN or client ID…"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -246,49 +253,50 @@ export default function AdminClientsPage() {
         {!loading && filtered.length > 0 && isMobile ? (
           <div className="stack" style={{ gap: 10 }}>
             {filtered.map((profile) => (
-              <div className="card" key={profile.email} style={{ padding: 14 }}>
-                <div className="row" style={{ gap: 11, alignItems: 'flex-start' }}>
-                  <div
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 12,
-                      background: 'var(--navy)',
-                      color: '#fff',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontWeight: 700,
-                      fontSize: 13,
-                      flex: '0 0 38px',
-                    }}
-                  >
+              <div className="card" key={profile.email} style={{ padding: 16 }}>
+                <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
+                  <div className="avatar" style={{ width: 40, height: 40, fontSize: 14 }}>
                     {initials(profile.fullName)}
                   </div>
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}>
+                  <div className="grow">
+                    <div style={{ fontWeight: 600, fontSize: 14 }}>
                       {profile.fullName || '—'}
                     </div>
                     <div className="tiny muted" style={{ wordBreak: 'break-word' }}>
                       {profile.email}
                     </div>
-                    <div className="tiny muted">
+                    <div className="tiny muted" style={{ marginTop: 2 }}>
                       {profile.clientId || '—'} · {maskPan(profile.pan)}
                     </div>
                   </div>
                   <AccountBadge approved={profile.isApproved} linked={!!profile.uid} />
                 </div>
-                <div className="row wrap" style={{ marginTop: 12, gap: 8 }}>
-                  <Link className="btn btn-ghost btn-sm" to={`/admin/clients/${encodeURIComponent(profile.email)}`}>
+                <div className="row wrap" style={{ marginTop: 12, gap: 6 }}>
+                  <Link
+                    className="btn btn-outline btn-sm"
+                    to={`/admin/clients/${encodeURIComponent(profile.email)}`}
+                  >
                     Portfolio
                   </Link>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(profile)}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => openEdit(profile)}
+                  >
                     Edit
                   </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void toggleApproval(profile)}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void toggleApproval(profile)}
+                  >
                     {profile.isApproved ? 'Revoke' : 'Approve'}
                   </button>
-                  <button type="button" className="btn btn-danger btn-sm" onClick={() => void remove(profile)}>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => void remove(profile)}
+                  >
                     Delete
                   </button>
                 </div>
@@ -315,8 +323,15 @@ export default function AdminClientsPage() {
                 {filtered.map((profile) => (
                   <tr key={profile.email}>
                     <td>
-                      <div style={{ fontWeight: 650 }}>{profile.fullName || '—'}</div>
-                      <div className="tiny muted">{profile.email}</div>
+                      <div className="row" style={{ gap: 10 }}>
+                        <div className="avatar" style={{ width: 32, height: 32, fontSize: 11.5 }}>
+                          {initials(profile.fullName)}
+                        </div>
+                        <div>
+                          <div style={{ fontWeight: 600 }}>{profile.fullName || '—'}</div>
+                          <div className="tiny muted">{profile.email}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="small">{profile.clientId || '—'}</td>
                     <td className="small mono">{maskPan(profile.pan)}</td>
@@ -326,20 +341,32 @@ export default function AdminClientsPage() {
                     </td>
                     <td className="small muted">{fmtDate(profile.createdAt ?? null)}</td>
                     <td className="num">
-                      <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                      <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                         <Link
-                          className="btn btn-ghost btn-sm"
+                          className="btn btn-outline btn-sm"
                           to={`/admin/clients/${encodeURIComponent(profile.email)}`}
                         >
                           Portfolio
                         </Link>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(profile)}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => openEdit(profile)}
+                        >
                           Edit
                         </button>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void toggleApproval(profile)}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => void toggleApproval(profile)}
+                        >
                           {profile.isApproved ? 'Revoke' : 'Approve'}
                         </button>
-                        <button type="button" className="btn btn-danger btn-sm" onClick={() => void remove(profile)}>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => void remove(profile)}
+                        >
                           Delete
                         </button>
                       </div>
@@ -353,79 +380,72 @@ export default function AdminClientsPage() {
       </div>
 
       {draft ? (
-        <div className="modal-backdrop" role="presentation" onClick={() => setDraft(null)}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={editing ? 'Edit client' : 'New client'}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="row-between" style={{ marginBottom: 14 }}>
-              <h3 style={{ fontSize: 16 }}>{editing ? 'Edit client' : 'New client'}</h3>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDraft(null)}>
-                Close
-              </button>
-            </div>
+        <Modal
+          title={editing ? 'Edit client' : 'New client'}
+          ariaLabel={editing ? 'Edit client' : 'New client'}
+          onClose={() => setDraft(null)}
+        >
+          <form className="stack" onSubmit={save} noValidate>
+            <Field label="Email" error={formErrors.email}>
+              <input
+                className="input"
+                type="email"
+                value={draft.email}
+                disabled={!!editing}
+                onChange={(event) => setDraft({ ...draft, email: event.target.value })}
+              />
+            </Field>
+            <Field label="Full name" error={formErrors.fullName}>
+              <input
+                className="input"
+                value={draft.fullName}
+                onChange={(event) => setDraft({ ...draft, fullName: event.target.value })}
+              />
+            </Field>
+            <Field label="PAN" error={formErrors.pan}>
+              <input
+                className="input"
+                value={draft.pan}
+                placeholder="ABCDE1234F"
+                onChange={(event) =>
+                  setDraft({ ...draft, pan: event.target.value.toUpperCase() })
+                }
+              />
+            </Field>
+            <Field label="Phone" error={formErrors.phone}>
+              <input
+                className="input"
+                value={draft.phone}
+                placeholder="9876543210"
+                onChange={(event) => setDraft({ ...draft, phone: event.target.value })}
+              />
+            </Field>
+            <Field label="Client ID (optional)">
+              <input
+                className="input"
+                value={draft.clientId}
+                placeholder="Generated automatically"
+                onChange={(event) => setDraft({ ...draft, clientId: event.target.value })}
+              />
+            </Field>
 
-            <form className="stack" onSubmit={save} noValidate>
-              <Field label="Email" error={formErrors.email}>
-                <input
-                  className="input"
-                  type="email"
-                  value={draft.email}
-                  disabled={!!editing}
-                  onChange={(event) => setDraft({ ...draft, email: event.target.value })}
-                />
-              </Field>
-              <Field label="Full name" error={formErrors.fullName}>
-                <input
-                  className="input"
-                  value={draft.fullName}
-                  onChange={(event) => setDraft({ ...draft, fullName: event.target.value })}
-                />
-              </Field>
-              <Field label="PAN" error={formErrors.pan}>
-                <input
-                  className="input"
-                  value={draft.pan}
-                  placeholder="ABCDE1234F"
-                  onChange={(event) => setDraft({ ...draft, pan: event.target.value.toUpperCase() })}
-                />
-              </Field>
-              <Field label="Phone" error={formErrors.phone}>
-                <input
-                  className="input"
-                  value={draft.phone}
-                  placeholder="9876543210"
-                  onChange={(event) => setDraft({ ...draft, phone: event.target.value })}
-                />
-              </Field>
-              <Field label="Client ID (optional)">
-                <input
-                  className="input"
-                  value={draft.clientId}
-                  placeholder="Generated automatically"
-                  onChange={(event) => setDraft({ ...draft, clientId: event.target.value })}
-                />
-              </Field>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.isApproved}
+                onChange={(event) =>
+                  setDraft({ ...draft, isApproved: event.target.checked })
+                }
+              />
+              Approved to view the dashboard
+            </label>
 
-              <label className="row small" style={{ gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={draft.isApproved}
-                  onChange={(event) => setDraft({ ...draft, isApproved: event.target.checked })}
-                />
-                Approved to view the dashboard
-              </label>
-
-              <button className="btn btn-primary btn-block" type="submit" disabled={saving}>
-                {saving ? <span className="spinner on-dark" /> : null}
-                {editing ? 'Save changes' : 'Create client'}
-              </button>
-            </form>
-          </div>
-        </div>
+            <button className="btn btn-primary btn-block" type="submit" disabled={saving}>
+              {saving ? <span className="spinner on-dark" /> : null}
+              {editing ? 'Save changes' : 'Create client'}
+            </button>
+          </form>
+        </Modal>
       ) : null}
     </Shell>
   );

@@ -13,6 +13,7 @@ import {
   fmtSignedCurrency,
   fmtSignedPercent,
   fmtUnits,
+  initials,
   maskPan,
 } from '../../lib/format';
 import { summaryForTransactions } from '../../lib/portfolio';
@@ -60,13 +61,16 @@ export default function AdminClientDetailPage() {
     };
   }, [email]);
 
+  const missingNav =
+    summary?.holdings.filter((holding) => !holding.navAvailable).length ?? 0;
+
   return (
     <Shell
       items={adminNav}
       title={profile?.fullName || 'Client'}
       subtitle={profile?.email ?? decodeURIComponent(email)}
       actions={
-        <Link className="btn btn-ghost btn-sm" to="/admin/clients">
+        <Link className="btn btn-outline btn-sm" to="/admin/clients">
           ← All clients
         </Link>
       }
@@ -77,42 +81,48 @@ export default function AdminClientDetailPage() {
 
         {!loading && !profile ? (
           <div className="card">
-            <EmptyState title="Client not found">
-              This profile may have been deleted.
-            </EmptyState>
+            <EmptyState title="Client not found">This profile may have been deleted.</EmptyState>
           </div>
         ) : null}
 
         {profile ? (
           <>
             <section className="card">
-              <div className="row-between">
-                <div>
-                  <div style={{ fontWeight: 750, fontSize: 16 }}>
-                    {profile.fullName || '—'}
+              <div className="row-between" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                <div className="row" style={{ gap: 14 }}>
+                  <div className="avatar" style={{ width: 50, height: 50, fontSize: 18 }}>
+                    {initials(profile.fullName)}
                   </div>
-                  <div className="small muted">{profile.email}</div>
+                  <div>
+                    <div className="serif" style={{ fontSize: 22, lineHeight: 1.2 }}>
+                      {profile.fullName || '—'}
+                    </div>
+                    <div className="small muted" style={{ marginTop: 3, wordBreak: 'break-word' }}>
+                      {profile.email}
+                    </div>
+                  </div>
                 </div>
                 <AccountBadge approved={profile.isApproved} linked={!!profile.uid} />
               </div>
-              <div style={{ marginTop: 14 }}>
-                <div className="modal-row">
+
+              <div className="info-list" style={{ marginTop: 18 }}>
+                <div className="info-row">
                   <span>Client ID</span>
                   <strong>{profile.clientId || '—'}</strong>
                 </div>
-                <div className="modal-row">
+                <div className="info-row">
                   <span>PAN</span>
                   <strong>{maskPan(profile.pan)}</strong>
                 </div>
-                <div className="modal-row">
+                <div className="info-row">
                   <span>Phone</span>
                   <strong>{profile.phone || '—'}</strong>
                 </div>
-                <div className="modal-row">
+                <div className="info-row">
                   <span>Provisioned</span>
                   <strong>{fmtDate(profile.createdAt ?? null)}</strong>
                 </div>
-                <div className="modal-row">
+                <div className="info-row">
                   <span>Claimed</span>
                   <strong>{profile.uid ? fmtDate(profile.linkedAt ?? null) : 'Not yet'}</strong>
                 </div>
@@ -121,34 +131,35 @@ export default function AdminClientDetailPage() {
 
             {summary ? (
               <>
-                {summary.holdings.some((holding) => !holding.navAvailable) ? (
+                {missingNav > 0 ? (
                   <div className="alert alert-warning">
-                    Live NAV is unavailable for {summary.holdings.filter((holding) => !holding.navAvailable).length} of {summary.holdings.length} holdings.
-                    Values for those holdings use average purchase cost as an estimate, not a current market quote.
+                    Live NAV is unavailable for {missingNav} of {summary.holdings.length}{' '}
+                    holdings. Values for those holdings use average purchase cost as an
+                    estimate, not a current market quote.
                   </div>
                 ) : null}
 
-                <div className="stats">
-                  <div className="stat">
-                    <span>Invested</span>
-                    <strong>{fmtCurrency(summary.totalInvested)}</strong>
+                <div className="metrics">
+                  <div className="metric">
+                    <span className="metric-label">Invested</span>
+                    <span className="metric-value">{fmtCurrency(summary.totalInvested)}</span>
                   </div>
-                  <div className="stat">
-                    <span>Current value</span>
-                    <strong>{fmtCurrency(summary.currentValue)}</strong>
+                  <div className="metric">
+                    <span className="metric-label">Current value</span>
+                    <span className="metric-value">{fmtCurrency(summary.currentValue)}</span>
                   </div>
-                  <div className="stat">
-                    <span>Absolute P&amp;L</span>
-                    <strong className={changeClass(summary.absolutePnl)}>
+                  <div className="metric">
+                    <span className="metric-label">Absolute P&amp;L</span>
+                    <span className={`metric-value ${changeClass(summary.absolutePnl)}`}>
                       {fmtSignedCurrency(summary.absolutePnl)}
-                    </strong>
+                    </span>
                   </div>
-                  <div className="stat">
-                    <span>Return / CAGR</span>
-                    <strong>
-                      {fmtSignedPercent(summary.returnPercent)} ·{' '}
-                      {fmtPercent(summary.cagrPercent)}
-                    </strong>
+                  <div className="metric">
+                    <span className="metric-label">Return / CAGR</span>
+                    <span className="metric-value">
+                      {fmtSignedPercent(summary.returnPercent)}
+                    </span>
+                    <span className="metric-hint">CAGR {fmtPercent(summary.cagrPercent)}</span>
                   </div>
                 </div>
 
@@ -159,52 +170,60 @@ export default function AdminClientDetailPage() {
                     </EmptyState>
                   </div>
                 ) : (
-                  <div className="split">
-                    <div className="card">
-                      <div className="section-title" style={{ marginBottom: 14 }}>
-                        Allocation
+                  <div className="two-col">
+                    <section className="card">
+                      <div className="card-head">
+                        <span className="section-title">Allocation</span>
+                        <span className="tiny muted">{summary.holdings.length} schemes</span>
                       </div>
                       <AllocationDonut holdings={summary.holdings} />
-                    </div>
+                    </section>
+
                     <div className="stack" style={{ gap: 10 }}>
                       {summary.holdings.map((holding) => (
-                        <div
-                          className="card"
+                        <article
+                          className="holding"
                           key={`${holding.schemeCode}-${holding.schemeName}`}
-                          style={{ padding: 14 }}
+                          style={{ padding: 16 }}
                         >
                           <div className="row-between" style={{ alignItems: 'flex-start' }}>
                             <div style={{ minWidth: 0 }}>
-                              <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                                {holding.schemeName}
-                              </div>
-                              <div className="tiny muted">
+                              <div className="holding-name">{holding.schemeName}</div>
+                              <div className="holding-meta">
                                 {holding.amfiCode > 0 ? `AMFI ${holding.amfiCode} · ` : ''}
-                                {fmtUnits(holding.units)} u · avg {holding.averageNav.toFixed(4)} ·{' '}
+                                {fmtUnits(holding.units)} u · avg{' '}
+                                {holding.averageNav.toFixed(4)}
+                              </div>
+                              <div
+                                className={`nav-status ${
+                                  holding.navAvailable ? 'is-live' : 'is-estimate'
+                                }`}
+                              >
+                                <span className="nav-status-dot" />
                                 {holding.navAvailable
-                                  ? `NAV ${holding.currentNav.toFixed(4)} · ${fmtDate(holding.navDate ?? null)}`
-                                  : 'Live NAV unavailable · using cost estimate'}
+                                  ? `NAV ${holding.currentNav.toFixed(4)} · ${fmtDate(
+                                      holding.navDate ?? null,
+                                    )}`
+                                  : 'Live NAV unavailable · cost estimate'}
                               </div>
                               {holding.amfiCode > 0 ? (
                                 <Link
-                                  className="tiny"
+                                  className="link-arrow"
                                   to={`/schemes/${holding.amfiCode}`}
-                                  style={{ fontWeight: 650 }}
+                                  style={{ marginTop: 8 }}
                                 >
                                   Scheme details →
                                 </Link>
                               ) : null}
                             </div>
-                            <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                              <div style={{ fontWeight: 700 }}>
-                                {fmtCurrency(holding.currentValue)}
-                              </div>
-                              <div className={`tiny ${changeClass(holding.pnl)}`}>
+                            <div className="holding-value">
+                              <strong>{fmtCurrency(holding.currentValue)}</strong>
+                              <span className={changeClass(holding.pnl)}>
                                 {fmtSignedCurrency(holding.pnl)}
-                              </div>
+                              </span>
                             </div>
                           </div>
-                        </div>
+                        </article>
                       ))}
                     </div>
                   </div>

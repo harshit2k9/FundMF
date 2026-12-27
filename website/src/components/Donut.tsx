@@ -2,29 +2,30 @@ import { fmtCurrency } from '../lib/format';
 import type { SchemeHolding } from '../lib/types';
 
 const PALETTE = [
-  '#1B3A63',
-  '#10B981',
-  '#3B82F6',
-  '#F59E0B',
-  '#8B5CF6',
-  '#EC4899',
-  '#14B8A6',
-  '#F97316',
+  '#143d2e',
+  '#4b8a6c',
+  '#bf6237',
+  '#b4873d',
+  '#35608a',
+  '#8a5a7a',
+  '#6d7f4f',
+  '#a94f3d',
 ];
 
 const shortName = (name: string): string =>
   name.length <= 30 ? name : `${name.slice(0, 27)}…`;
 
-/** Scheme allocation donut + legend, mirroring the app's allocation chart. */
+/** Scheme allocation donut + legend. */
 export function AllocationDonut({
   holdings,
-  size = 168,
+  size = 176,
 }: {
   holdings: SchemeHolding[];
   size?: number;
 }) {
   const total = holdings.reduce((sum, holding) => sum + holding.currentValue, 0);
-  const radius = size / 2 - 12;
+  const stroke = 18;
+  const radius = size / 2 - stroke;
   const circumference = 2 * Math.PI * radius;
   const center = size / 2;
 
@@ -45,8 +46,8 @@ export function AllocationDonut({
           cy={center}
           r={radius}
           fill="none"
-          stroke="#EEF2F7"
-          strokeWidth={16}
+          stroke="#ece7dc"
+          strokeWidth={stroke}
         />
         {total > 0 &&
           holdings.map((holding, index) => {
@@ -60,7 +61,7 @@ export function AllocationDonut({
                 r={radius}
                 fill="none"
                 stroke={PALETTE[index % PALETTE.length]}
-                strokeWidth={16}
+                strokeWidth={stroke}
                 strokeDasharray={`${dash} ${circumference - dash}`}
                 strokeDashoffset={-offset}
                 strokeLinecap="butt"
@@ -72,10 +73,11 @@ export function AllocationDonut({
           })}
         <text
           x={center}
-          y={center - 4}
+          y={center - 6}
           textAnchor="middle"
-          fontSize="10"
-          fill="#64748B"
+          fontSize="9"
+          letterSpacing="1.2"
+          fill="#6c7871"
         >
           CURRENT VALUE
         </text>
@@ -83,9 +85,9 @@ export function AllocationDonut({
           x={center}
           y={center + 15}
           textAnchor="middle"
-          fontSize="14"
-          fontWeight="700"
-          fill="#0B2447"
+          fontSize="15"
+          fontWeight="600"
+          fill="#18211c"
         >
           {fmtCurrency(total)}
         </text>
@@ -101,9 +103,7 @@ export function AllocationDonut({
             <span className="legend-name" title={holding.schemeName}>
               {shortName(holding.schemeName)}
             </span>
-            <span className="legend-value">
-              {holding.allocationPercent.toFixed(1)}%
-            </span>
+            <span className="legend-value">{holding.allocationPercent.toFixed(1)}%</span>
           </div>
         ))}
         {holdings.length === 0 && (

@@ -5,7 +5,7 @@ import { APK_SIZE_LABEL, APK_URL } from '../lib/firebase';
  * by default the site serves it from /fundmf-release.apk.
  */
 export function DownloadApkButton({
-  className = 'btn btn-accent btn-sm',
+  className = 'btn btn-outline btn-sm',
   label = 'Download APK',
 }: {
   className?: string;
@@ -17,22 +17,9 @@ export function DownloadApkButton({
       href={APK_URL}
       download="fundmf-release.apk"
       rel="noopener"
-      aria-label="Download the Fundmf Android APK"
+      aria-label={`Download the Fundmf Android APK (${APK_SIZE_LABEL})`}
     >
-      ⤓ {label}
+      <span aria-hidden="true">↓</span> {label}
     </a>
-  );
-}
-
-/** Shown on phones so the native app is one tap away. */
-export function DownloadApkBanner() {
-  return (
-    <div className="download-banner">
-      <div className="grow">
-        <strong>Fundmf for Android</strong>
-        <span> native app · {APK_SIZE_LABEL} · sideload directly</span>
-      </div>
-      <DownloadApkButton />
-    </div>
   );
 }

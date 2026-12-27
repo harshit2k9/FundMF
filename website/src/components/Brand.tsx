@@ -1,18 +1,32 @@
-/** Logo + wordmark. Uses the exact app icon artwork from /logo.png. */
+import { Link } from 'react-router-dom';
+
+/** Logo + wordmark. Uses the app icon artwork from /logo.png. */
 export function Brand({
   onDark = false,
   size = 34,
+  to = '/',
+  large = false,
 }: {
   onDark?: boolean;
   size?: number;
+  to?: string;
+  large?: boolean;
 }) {
   return (
-    <div className={`brand${onDark ? ' on-dark' : ''}`}>
-      <img src="/logo.png" alt="Fundmf" width={size} height={size} />
-      <div>
-        <div className="brand-name">FUNDMF</div>
-        <div className="brand-tag">Powered by Compounding</div>
-      </div>
-    </div>
+    <Link
+      to={to}
+      className={`brand${onDark ? ' on-dark' : ''}${large ? ' size-lg' : ''}`}
+      aria-label="Fundmf home"
+    >
+      <img src="/logo.png" alt="" width={size} height={size} />
+      <span>
+        <span className="brand-name" style={{ display: 'block' }}>
+          Fundmf
+        </span>
+        <span className="brand-tag" style={{ display: 'block' }}>
+          Powered by Compounding
+        </span>
+      </span>
+    </Link>
   );
 }

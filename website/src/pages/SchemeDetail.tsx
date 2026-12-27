@@ -26,7 +26,7 @@ function fmtIsoDate(iso: string | null | undefined): string {
 
 function DetailRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="detail-row">
+    <div className="info-row">
       <span>{label}</span>
       <strong>{value || '—'}</strong>
     </div>
@@ -89,9 +89,10 @@ export default function SchemeDetailPage() {
     return details.history.filter((point) => new Date(point.date).getTime() >= cutoff);
   }, [details, period]);
 
-  const chartPositive = chartPoints.length >= 2
-    ? chartPoints[chartPoints.length - 1].nav >= chartPoints[0].nav
-    : true;
+  const chartPositive =
+    chartPoints.length >= 2
+      ? chartPoints[chartPoints.length - 1].nav >= chartPoints[0].nav
+      : true;
 
   return (
     <Shell
@@ -99,7 +100,7 @@ export default function SchemeDetailPage() {
       title="Scheme details"
       subtitle={details ? `AMFI ${details.schemeCode}` : `Scheme ${code}`}
       actions={
-        <Link className="btn btn-ghost btn-sm" to={isAdmin ? '/admin/clients' : '/dashboard'}>
+        <Link className="btn btn-outline btn-sm" to={isAdmin ? '/admin/clients' : '/dashboard'}>
           ← Back
         </Link>
       }
@@ -118,57 +119,57 @@ export default function SchemeDetailPage() {
 
         {!loading && details ? (
           <>
-            <section className="card detail-head">
-              <div className="detail-chips">
+            <section className="card scheme-hero">
+              <div className="scheme-chips">
                 {details.plan ? <span className="chip">{details.plan}</span> : null}
                 {details.option ? <span className="chip">{details.option}</span> : null}
                 {details.schemeType ? <span className="chip">{details.schemeType}</span> : null}
-                <span className="chip chip-strong">AMFI {details.schemeCode}</span>
+                <span className="chip chip-pine">AMFI {details.schemeCode}</span>
               </div>
-              <h1 className="detail-title">{details.schemeName}</h1>
-              <div className="detail-sub">
+              <h1 className="scheme-title">{details.schemeName}</h1>
+              <div className="scheme-sub">
                 {[details.fundHouse, details.category].filter(Boolean).join(' · ') || '—'}
               </div>
 
-              <div className="detail-nav-row">
+              <div className="scheme-nav-row">
                 <div>
-                  <span className="detail-label">Latest NAV</span>
-                  <div className="detail-nav-value">{fmtNav(details.nav)}</div>
+                  <div className="scheme-nav-label">Latest NAV</div>
+                  <div className="scheme-nav-value">{fmtNav(details.nav)}</div>
                   <div className="small muted">As of {fmtIsoDate(details.date)}</div>
                 </div>
-                <div className="return-grid">
+                <div className="returns-grid">
                   <ReturnTile label="1 year" value={details.returns.oneYear} />
                   <ReturnTile label="3 years" value={details.returns.threeYear} />
                   <ReturnTile label="5 years" value={details.returns.fiveYear} />
-                  <ReturnTile label="Since inception" value={details.returns.sinceInception} />
+                  <ReturnTile label="Inception" value={details.returns.sinceInception} />
                 </div>
               </div>
-              <div className="tiny muted" style={{ marginTop: 10 }}>
+              <div className="tiny faint">
                 1Y, 3Y and 5Y returns are annualised (CAGR) from NAV history.
               </div>
             </section>
 
-            <div className="detail-columns">
+            <div className="two-col even">
               <section className="card">
-                <div className="section-title" style={{ marginBottom: 12 }}>
-                  Scheme information
+                <div className="card-head">
+                  <span className="section-title">Scheme information</span>
                 </div>
-                <div className="detail-rows">
+                <div className="info-list">
                   <DetailRow label="AMFI scheme code" value={String(details.schemeCode)} />
                   <DetailRow label="Fund house" value={details.fundHouse} />
                   <DetailRow label="Category" value={details.category} />
                   <DetailRow label="Type" value={details.schemeType} />
                   <DetailRow label="Plan" value={details.plan} />
                   <DetailRow label="Option" value={details.option} />
-                  <DetailRow label="ISIN (Growth / Payout)" value={details.isinGrowth} />
-                  <DetailRow label="ISIN (Reinvestment)" value={details.isinReinvest} />
+                  <DetailRow label="ISIN growth / payout" value={details.isinGrowth} />
+                  <DetailRow label="ISIN reinvestment" value={details.isinReinvest} />
                   <DetailRow label="Base scheme name" value={details.baseName} />
                 </div>
               </section>
 
               <section className="card">
-                <div className="row-between" style={{ marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
-                  <div className="section-title">NAV history</div>
+                <div className="card-head" style={{ flexWrap: 'wrap' }}>
+                  <span className="section-title">NAV history</span>
                   <div className="period-tabs" role="tablist" aria-label="Chart period">
                     {PERIODS.map((item) => (
                       <button
@@ -185,7 +186,7 @@ export default function SchemeDetailPage() {
                   </div>
                 </div>
                 <NavChart points={chartPoints} positive={chartPositive} />
-                <div className="tiny muted" style={{ marginTop: 10 }}>
+                <div className="tiny faint" style={{ marginTop: 12 }}>
                   Source: {details.source}. End-of-day NAV; history may lag the latest AMFI file.
                 </div>
               </section>

@@ -4,8 +4,8 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { useAuth } from '../lib/auth';
 import { Brand } from './Brand';
-import { RiskDisclaimer } from './RiskDisclaimer';
 import { DownloadApkButton } from './DownloadApk';
+import { RiskDisclaimer } from './RiskDisclaimer';
 
 export interface NavItem {
   to: string;
@@ -14,9 +14,8 @@ export interface NavItem {
 }
 
 /**
- * Desktop: fixed sidebar + content column.
- * Phone: compact top bar, bottom navigation and the APK download entry point —
- * the app-style UI the mobile requirements ask for.
+ * Desktop: dark pine sidebar + paper content column.
+ * Phone: compact top bar, page heading, bottom tab bar.
  */
 export function Shell({
   items,
@@ -36,14 +35,15 @@ export function Shell({
   const navigate = useNavigate();
 
   const identity = profile?.fullName || user?.email || '';
+  const secondary = profile?.clientId || user?.email || '';
 
   if (isMobile) {
     return (
-      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-        <header className="mobile-topbar">
+      <div className="m-shell">
+        <header className="m-topbar">
           <Brand size={28} />
-          <div className="row" style={{ gap: 8 }}>
-            <DownloadApkButton className="btn btn-ghost btn-sm" label="APK" />
+          <div className="row" style={{ gap: 6 }}>
+            <DownloadApkButton className="btn btn-outline btn-sm" label="APK" />
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -54,28 +54,30 @@ export function Shell({
           </div>
         </header>
 
-        <main className="mobile-body">
-          <div className="row-between" style={{ marginBottom: 14 }}>
+        <main className="m-body">
+          <div className="m-page-head">
             <div>
-              <div className="page-title">{title}</div>
-              {subtitle ? <div className="small muted">{subtitle}</div> : null}
+              <div className="m-page-title">{title}</div>
+              {subtitle ? <div className="topbar-sub">{subtitle}</div> : null}
             </div>
             {actions}
           </div>
           {children}
-          <RiskDisclaimer />
+          <div style={{ marginTop: 22 }}>
+            <RiskDisclaimer onCanvas={false} />
+          </div>
         </main>
 
-        <nav className="bottomnav">
+        <nav className="m-bottomnav" aria-label="Main navigation">
           {items.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
-              className={({ isActive }) =>
-                `bottomnav-item${isActive ? ' active' : ''}`
-              }
+              className={({ isActive }) => `m-tab${isActive ? ' active' : ''}`}
             >
-              <span className="nav-icon">{item.icon}</span>
+              <span className="side-icon" aria-hidden="true">
+                {item.icon}
+              </span>
               {item.label}
             </NavLink>
           ))}
@@ -85,63 +87,74 @@ export function Shell({
   }
 
   return (
-    <div className="shell">
+    <div className="app">
       <aside className="sidebar">
-        <Brand onDark />
-        <nav className="nav">
+        <div className="side-brand">
+          <Brand onDark to={user?.email ? '/' : '/'} />
+        </div>
+
+        <div className="side-label">Workspace</div>
+        <nav className="side-nav" aria-label="Main navigation">
           {items.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
-              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+              end={item.to === '/dashboard'}
+              className={({ isActive }) => `side-link${isActive ? ' active' : ''}`}
             >
-              <span className="nav-icon">{item.icon}</span>
+              <span className="side-icon" aria-hidden="true">
+                {item.icon}
+              </span>
               {item.label}
             </NavLink>
           ))}
         </nav>
 
-        <div className="sidebar-foot">
-          <DownloadApkButton className="btn btn-ghost btn-sm" label="Download APK" />
-          <div className="sidebar-user">
-            {identity ? <div>{identity}</div> : null}
-            <div>{profile?.clientId || (user?.email ?? '')}</div>
-            <button
-              type="button"
-              className="nav-item"
-              style={{ marginTop: 8, paddingLeft: 0 }}
-              onClick={() => {
-                void signOut().then(() => navigate('/login'));
-              }}
-            >
-              <span className="nav-icon">↩</span> Sign out
-            </button>
+        <div className="side-foot">
+          <DownloadApkButton className="btn btn-outline btn-sm btn-block" label="Android app" />
+          <div className="side-user">
+            {identity ? <div className="side-user-name">{identity}</div> : null}
+            <div className="side-user-sub">{secondary}</div>
           </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              void signOut().then(() => navigate('/'));
+            }}
+          >
+            <span className="side-icon" aria-hidden="true">
+              ↩
+            </span>
+            Sign out
+          </button>
         </div>
       </aside>
 
-      <div className="main">
+      <div className="app-main">
         <header className="topbar">
           <div>
-            <div className="page-title">{title}</div>
-            {subtitle ? <div className="small muted">{subtitle}</div> : null}
+            <div className="topbar-title">{title}</div>
+            {subtitle ? <div className="topbar-sub">{subtitle}</div> : null}
           </div>
-          <div className="row">{actions}</div>
+          <div className="row wrap">{actions}</div>
         </header>
-        <div className="main-body">{children}</div>
-        <RiskDisclaimer />
+        <main className="page-body">{children}</main>
+        <footer className="page-foot">
+          <RiskDisclaimer onCanvas={false} />
+        </footer>
       </div>
     </div>
   );
 }
 
 export const investorNav: NavItem[] = [
-  { to: '/dashboard', label: 'Dashboard', icon: '◔' },
-  { to: '/transactions', label: 'Transactions', icon: '☰' },
-  { to: '/profile', label: 'Profile', icon: '☺' },
+  { to: '/dashboard', label: 'Overview', icon: '◈' },
+  { to: '/transactions', label: 'Transactions', icon: '≡' },
+  { to: '/profile', label: 'Profile', icon: '○' },
 ];
 
 export const adminNav: NavItem[] = [
-  { to: '/admin/clients', label: 'Clients', icon: '⚇' },
-  { to: '/admin/sync', label: 'CAMS sync', icon: '⟳' },
+  { to: '/admin/clients', label: 'Clients', icon: '◈' },
+  { to: '/admin/sync', label: 'Statement sync', icon: '⟳' },
 ];

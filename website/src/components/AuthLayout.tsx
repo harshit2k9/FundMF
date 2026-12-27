@@ -1,50 +1,57 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 import { Brand } from './Brand';
 import { DownloadApkButton } from './DownloadApk';
 import { RiskDisclaimer } from './RiskDisclaimer';
 
-/** Two-column brand panel on desktop, single column on phones. */
+/** Split auth screen: pine brand panel on desktop, form column on paper. */
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <div className="auth">
-      <aside className="auth-brand">
-        <Brand onDark size={40} />
-        <h1>
-          Every folio,
-          <br />
-          one clear picture.
-        </h1>
-        <p>
-          Fundmf consolidates your CAMS and KFintech statements into a single
-          portfolio view — live NAVs, scheme-wise gains, and every transaction
-          in one place.
-        </p>
-        <div className="auth-highlights">
-          <div className="auth-highlight">
-            <span className="dot">✓</span>
-            <span>Statement sync from CAMS &amp; KFintech, no manual uploads</span>
-          </div>
-          <div className="auth-highlight">
-            <span className="dot">✓</span>
-            <span>Average-cost P&amp;L with live AMFI NAVs</span>
-          </div>
-          <div className="auth-highlight">
-            <span className="dot">✓</span>
-            <span>Admin-provisioned access — your data stays yours</span>
+      <aside className="auth-side">
+        <Brand onDark size={38} large />
+        <div className="auth-quote">
+          <h1>
+            Every folio,
+            <br />
+            <em>one clear picture.</em>
+          </h1>
+          <p>
+            Fundmf gathers your CAMS and KFintech statements into one quiet
+            ledger — live AMFI NAVs, scheme-wise gains and every transaction in
+            one place.
+          </p>
+          <div className="auth-points">
+            <div className="auth-point">
+              <span>✓</span>
+              <span>Statement sync from CAMS &amp; KFintech, no manual uploads</span>
+            </div>
+            <div className="auth-point">
+              <span>✓</span>
+              <span>Average-cost P&amp;L with official AMFI NAVs</span>
+            </div>
+            <div className="auth-point">
+              <span>✓</span>
+              <span>Admin-provisioned access — your data stays yours</span>
+            </div>
           </div>
         </div>
+        <div className="auth-foot-note">Powered by Compounding</div>
       </aside>
 
-      <main className="auth-panel">
-        <div className="auth-mobile-brand">
+      <main className="auth-main">
+        <div className="auth-mobile-head">
           <Brand />
+          <Link className="small" to="/">
+            ← Home
+          </Link>
         </div>
         <div className="auth-card">{children}</div>
-        <div className="auth-footer">
+        <div className="auth-extra">
           <div className="auth-apk">
             <DownloadApkButton
-              className="btn btn-accent btn-block"
+              className="btn btn-outline btn-block"
               label="Download the Android app"
             />
           </div>

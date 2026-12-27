@@ -49,10 +49,13 @@ export default function LoginPage() {
 
   return (
     <AuthLayout>
-      <h2 style={{ fontSize: 22, marginBottom: 6 }}>
-        {mode === 'signin' ? 'Welcome back' : 'Reset your password'}
+      <div className="eyebrow" style={{ marginBottom: 14 }}>
+        {mode === 'signin' ? 'Investor sign in' : 'Password reset'}
+      </div>
+      <h2 className="auth-title">
+        {mode === 'signin' ? 'Welcome back.' : 'Reset your password.'}
       </h2>
-      <p className="small muted" style={{ marginBottom: 20, lineHeight: 1.55 }}>
+      <p className="auth-sub">
         {mode === 'signin'
           ? 'Sign in with the email your advisor provisioned for you.'
           : 'Enter your email and we will send you a secure reset link.'}
@@ -86,13 +89,13 @@ export default function LoginPage() {
         {error ? <div className="alert alert-error">{error}</div> : null}
         {notice ? <div className="alert alert-success">{notice}</div> : null}
 
-        <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
+        <button className="btn btn-primary btn-lg btn-block" type="submit" disabled={busy}>
           {busy ? <span className="spinner on-dark" /> : null}
           {mode === 'signin' ? 'Sign in' : 'Send reset link'}
         </button>
       </form>
 
-      <div className="row-between" style={{ marginTop: 14 }}>
+      <div className="row-between" style={{ marginTop: 16 }}>
         <button
           type="button"
           className="btn btn-ghost btn-sm"
@@ -102,14 +105,14 @@ export default function LoginPage() {
             setNotice(null);
           }}
         >
-          {mode === 'signin' ? 'Forgot password?' : 'Back to sign in'}
+          {mode === 'signin' ? 'Forgot password?' : '← Back to sign in'}
         </button>
         <Link className="small" to="/signup">
           Create account
         </Link>
       </div>
 
-      <div className="alert alert-info" style={{ marginTop: 18 }}>
+      <div className="alert alert-info" style={{ marginTop: 20 }}>
         Accounts are created by the Fundmf admin. If you have just signed up,
         your advisor still needs to approve and provision your PAN.
       </div>

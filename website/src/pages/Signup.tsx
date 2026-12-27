@@ -45,8 +45,11 @@ export default function SignupPage() {
 
   return (
     <AuthLayout>
-      <h2 style={{ fontSize: 22, marginBottom: 6 }}>Create your account</h2>
-      <p className="small muted" style={{ marginBottom: 20, lineHeight: 1.55 }}>
+      <div className="eyebrow" style={{ marginBottom: 14 }}>
+        New investor
+      </div>
+      <h2 className="auth-title">Create your account.</h2>
+      <p className="auth-sub">
         Use the same email your advisor has on file. Once your account is
         approved, every CAMS and KFintech statement we receive appears here.
       </p>
@@ -87,13 +90,13 @@ export default function SignupPage() {
 
         {error ? <div className="alert alert-error">{error}</div> : null}
 
-        <button className="btn btn-primary btn-block" type="submit" disabled={busy}>
+        <button className="btn btn-primary btn-lg btn-block" type="submit" disabled={busy}>
           {busy ? <span className="spinner on-dark" /> : null}
           Create account
         </button>
       </form>
 
-      <p className="small muted center" style={{ marginTop: 16 }}>
+      <p className="auth-switch center" style={{ marginTop: 18 }}>
         Already registered? <Link to="/login">Sign in</Link>
       </p>
     </AuthLayout>

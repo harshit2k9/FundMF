@@ -40,7 +40,7 @@ export function NavChart({
 
   const line = xy.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   const area = `${PAD_X},${HEIGHT - PAD_BOTTOM} ${line} ${WIDTH - PAD_X},${HEIGHT - PAD_BOTTOM}`;
-  const stroke = positive ? '#0d9488' : '#dc6868';
+  const stroke = positive ? '#1b6f4e' : '#ac4438';
   const fillId = `nav-grad-${positive ? 'up' : 'down'}`;
   const first = points[0];
   const last = points[points.length - 1];
@@ -62,8 +62,8 @@ export function NavChart({
       >
         <defs>
           <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={stroke} stopOpacity="0.22" />
-            <stop offset="100%" stopColor={stroke} stopOpacity="0.02" />
+            <stop offset="0%" stopColor={stroke} stopOpacity="0.2" />
+            <stop offset="100%" stopColor={stroke} stopOpacity="0.01" />
           </linearGradient>
         </defs>
         {[0.25, 0.5, 0.75].map((fraction) => (
@@ -73,7 +73,7 @@ export function NavChart({
             x2={WIDTH - PAD_X}
             y1={PAD_TOP + innerH * fraction}
             y2={PAD_TOP + innerH * fraction}
-            stroke="#e4ebef"
+            stroke="#e3ded3"
             strokeWidth="1"
           />
         ))}
