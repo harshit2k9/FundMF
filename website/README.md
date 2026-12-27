@@ -10,7 +10,8 @@ Investor
 
 - Sign in / sign up / password reset with Firebase Auth
 - Portfolio dashboard: invested, current value, absolute P&L, return %, CAGR
-- Live AMFI NAVs from api.mfapi.in, average-cost scheme-wise holdings
+- Live official AMFI NAVs and scheme details from the Fundmf backend, average-cost scheme-wise holdings
+- Scheme detail page (`/schemes/:code`): AMFI code, fund house, category, type, plan, option, ISIN, latest NAV, 1Y/3Y/5Y/since-inception returns and a NAV history chart
 - Allocation donut chart
 - Transactions list with search, type filter, detail sheet and CSV export
 - Profile: masked PAN, client ID, change password, APK download, sign out
@@ -65,9 +66,10 @@ npm run deploy        # builds and runs firebase deploy --only hosting
 ## Backend
 
 The website calls `POST /api/cams/sync` with the admin's Firebase ID token. That
-endpoint lives in `../server` and runs on Render; `ALLOWED_ORIGINS` defaults to
-`*` with bearer-token auth. Set `VITE_API_BASE_URL` if you point the site at a
-local server.
+endpoint lives in `../server` and runs on Render. It also calls the public
+`POST /api/schemes/resolve` (holdings → AMFI code, NAV and scheme details) and
+`GET /api/schemes/:code` (details, NAV history and returns). Set
+`VITE_API_BASE_URL` if you point the site at a local server.
 
 ## Disclaimer
 

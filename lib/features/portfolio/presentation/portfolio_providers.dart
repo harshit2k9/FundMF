@@ -37,7 +37,8 @@ final transactionFeedProvider = StreamProvider<List<FundTransaction>>((ref) {
   return ref.watch(transactionRepositoryProvider).watchForPan(pan);
 });
 
-/// Portfolio figures derived from Firestore transactions + live MFAPI NAVs.
+/// Portfolio figures derived from Firestore transactions + live AMFI NAVs
+/// resolved by the Fundmf backend.
 final portfolioSummaryProvider = FutureProvider<PortfolioSummary>((ref) async {
   final transactions = await ref.watch(transactionFeedProvider.future);
   if (transactions.isEmpty) return PortfolioSummary.empty;

@@ -71,6 +71,7 @@ final _transactions = <FundTransaction>[
 
 const _holding = SchemeHolding(
   schemeCode: 120503,
+  amfiCode: 120503,
   schemeName: 'Axis Bluechip Fund - Growth',
   folios: <String>['91001234'],
   units: 1010.468,

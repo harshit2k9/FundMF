@@ -36,7 +36,7 @@ class PortfolioSummary {
   /// Schemes that were fully redeemed and therefore no longer appear.
   final int closedSchemes;
 
-  /// Whether at least one holding used a live MFAPI NAV.
+  /// Whether at least one holding used a live AMFI NAV.
   final bool hasLiveNav;
 
   /// When the calculation ran.

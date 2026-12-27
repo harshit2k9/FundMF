@@ -78,7 +78,7 @@ class NavRepository {
     final entries = unique.entries.toList(growable: false);
 
     for (var start = 0; start < entries.length; start += _chunkSize) {
-      final end = (start + _chunkSize).clamp(0, entries.length);
+      final end = (start + _chunkSize).clamp(0, entries.length).toInt();
       final chunk = entries.sublist(start, end);
       final quotes = await _resolveChunk(
         chunk.map((entry) => entry.value).toList(growable: false),
