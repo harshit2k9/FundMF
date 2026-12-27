@@ -79,7 +79,7 @@ class _HoldingCardState extends State<HoldingCard> {
                     const SizedBox(height: 3),
                     Text(
                       'Folio ${holding.folioLabel}'
-                      '${holding.schemeCode > 0 ? '  ·  AMFI ${holding.schemeCode}' : ''}',
+                      '${holding.amfiCode > 0 ? '  ·  AMFI ${holding.amfiCode}' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -87,6 +87,21 @@ class _HoldingCardState extends State<HoldingCard> {
                         color: AppColors.slate,
                       ),
                     ),
+                    if (holding.fundHouse.isNotEmpty ||
+                        holding.category.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        <String>[holding.fundHouse, holding.category]
+                            .where((part) => part.isNotEmpty)
+                            .join('  ·  '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: AppColors.slateLight,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

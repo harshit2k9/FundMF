@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { AllocationDonut } from '../components/Donut';
 import { Shell, investorNav } from '../components/Shell';
@@ -172,7 +173,7 @@ export default function DashboardPage() {
                   <AllocationDonut holdings={summary.holdings} />
                   <div className="tiny muted" style={{ marginTop: 12 }}>
                     {summary.hasLiveNav
-                      ? 'Valuation uses live AMFI NAVs from api.mfapi.in.'
+                      ? 'Valuation uses live official AMFI NAVs.'
                       : 'Live NAVs unavailable — showing average cost.'}
                     {summary.closedSchemes > 0
                       ? ` ${summary.closedSchemes} fully redeemed scheme(s) hidden.`
@@ -190,10 +191,21 @@ export default function DashboardPage() {
                         <div>
                           <div className="holding-name">{holding.schemeName}</div>
                           <div className="holding-meta">
-                            {holding.schemeCode > 0
-                              ? `AMFI ${holding.schemeCode} · `
+                            {holding.amfiCode > 0
+                              ? `AMFI ${holding.amfiCode} · `
                               : ''}
                             Folio {holding.folios.join(', ') || '—'}
+                          </div>
+                          {holding.fundHouse || holding.category ? (
+                            <div className="tiny muted holding-fund">
+                              {[holding.fundHouse, holding.category].filter(Boolean).join(' · ')}
+                            </div>
+                          ) : null}
+                          <div className={`nav-status ${holding.navAvailable ? 'is-live' : 'is-estimate'}`}>
+                            <span className="nav-status-dot" />
+                            {holding.navAvailable
+                              ? `Verified NAV · ${fmtDate(holding.navDate ?? null)}`
+                              : 'NAV unavailable · estimated at average cost'}
                           </div>
                         </div>
                         <div style={{ textAlign: 'right' }}>
@@ -235,11 +247,23 @@ export default function DashboardPage() {
                           <strong>{fmtPercent(holding.cagrPercent)}</strong>
                         </div>
                       </div>
-                      {!holding.navAvailable ? (
-                        <div className="tiny muted">
-                          No live NAV found — valued at average cost.
-                        </div>
-                      ) : null}
+                      <div className="holding-foot">
+                        {!holding.navAvailable ? (
+                          <span className="tiny muted">
+                            No live NAV found — valued at average cost.
+                          </span>
+                        ) : (
+                          <span />
+                        )}
+                        {holding.amfiCode > 0 ? (
+                          <Link
+                            className="btn btn-ghost btn-sm"
+                            to={`/schemes/${holding.amfiCode}`}
+                          >
+                            Scheme details →
+                          </Link>
+                        ) : null}
+                      </div>
                     </article>
                   ))}
                 </div>

@@ -313,7 +313,9 @@ export default function TransactionsPage() {
                 {selected.schemeName}
               </div>
               <div className="tiny muted">
-                {selected.schemeCode > 0 ? `AMFI ${selected.schemeCode}` : 'No AMFI code'}
+                {selected.schemeCode > 0
+                  ? `Stored scheme code ${selected.schemeCode}`
+                  : 'No scheme code stored'}
               </div>
             </div>
 

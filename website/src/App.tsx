@@ -7,6 +7,7 @@ import DashboardPage from './pages/Dashboard';
 import LoginPage from './pages/Login';
 import PendingPage from './pages/Pending';
 import ProfilePage from './pages/Profile';
+import SchemeDetailPage from './pages/SchemeDetail';
 import SignupPage from './pages/Signup';
 import TransactionsPage from './pages/Transactions';
 import AdminClientDetailPage from './pages/admin/ClientDetail';
@@ -34,6 +35,15 @@ function AdminOnly({ children }: { children: ReactElement }) {
   const { status } = useAuth();
   if (status === 'admin') return children;
   if (status === 'active') return <Navigate to="/dashboard" replace />;
+  if (status === 'pendingApproval' || status === 'unprovisioned') {
+    return <Navigate to="/pending" replace />;
+  }
+  return <Navigate to="/login" replace />;
+}
+
+function SignedIn({ children }: { children: ReactElement }) {
+  const { status } = useAuth();
+  if (status === 'active' || status === 'admin') return children;
   if (status === 'pendingApproval' || status === 'unprovisioned') {
     return <Navigate to="/pending" replace />;
   }
@@ -114,6 +124,14 @@ export default function App() {
           <InvestorOnly>
             <ProfilePage />
           </InvestorOnly>
+        }
+      />
+      <Route
+        path="/schemes/:code"
+        element={
+          <SignedIn>
+            <SchemeDetailPage />
+          </SignedIn>
         }
       />
 

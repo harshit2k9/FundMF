@@ -1,237 +1,198 @@
-import { API_BASE_PUBLIC_URL } from './firebase';
-import type { NavQuote } from './types';
+import { API_BASE_URL } from './firebase';
+import type { NavQuote, SchemeDetails } from './types';
 
-/** Latest NAV lookup against api.mfapi.in, ported from NavRepository. */
-
+/**
+ * NAV and scheme data come from the Fundmf backend, which reads the official
+ * AMFI NAV file and converts CAMS/RTA scheme codes to AMFI codes:
+ *
+ *   POST /api/schemes/resolve   { holdings: [{ code, name }] } -> AMFI quote
+ *   GET  /api/schemes/:code     scheme details + NAV history + returns
+ *
+ * The clients never call AMFI or mfapi directly, so both the app and the
+ * website get the same scheme code, name, NAV and details.
+ */
 const CACHE_TTL_MS = 30 * 60 * 1000;
+const DETAILS_TTL_MS = 30 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 20_000;
+const RESOLVE_CHUNK = 100;
 
-const STOP_WORDS = new Set([
-  'fund',
-  'plan',
-  'scheme',
-  'option',
-  'mutual',
-  'regular',
-  'direct',
-  'growth',
-  'idcw',
-  'dividend',
-  'payout',
-  'reinvestment',
-  'the',
-  'and',
-  'of',
-  'to',
-  'formerly',
-  'known',
-  'as',
-]);
+interface ResolvedItem {
+  index?: number;
+  schemeCode?: number;
+  schemeName?: string;
+  fundHouse?: string;
+  category?: string;
+  schemeType?: string;
+  plan?: string;
+  option?: string;
+  isinGrowth?: string;
+  isinReinvest?: string;
+  nav?: number;
+  date?: string;
+}
 
-interface Cached {
+interface CachedQuote {
   quote: NavQuote | null;
   fetchedAt: number;
 }
 
-const codeCache = new Map<number, Cached>();
-const nameCache = new Map<string, Cached>();
-const nameMisses = new Map<string, number>();
-const inFlight = new Map<number, Promise<NavQuote | null>>();
-const codeLookups = new Map<string, Promise<number | null>>();
+const resolveCache = new Map<string, CachedQuote>();
+const detailsCache = new Map<number, { details: SchemeDetails; fetchedAt: number }>();
 
-const tokens = (name: string): string[] => {
-  let cleaned = name.toLowerCase();
-  const formerly = cleaned.indexOf('(formerly');
-  if (formerly > 0) cleaned = cleaned.slice(0, formerly);
+const itemKey = (code: number, name: string): string =>
+  `${Math.max(0, Math.floor(Number(code) || 0))}|${name.trim().toLowerCase()}`;
 
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const word of cleaned.split(/[^a-z0-9]+/)) {
-    if (word.length < 2 || STOP_WORDS.has(word)) continue;
-    if (seen.has(word)) continue;
-    seen.add(word);
-    out.push(word);
-  }
-  return out;
-};
+const toNullableString = (value: unknown): string =>
+  typeof value === 'string' ? value : '';
 
-const parseMfApiDate = (value: string): Date | null => {
-  // dd-MM-yyyy
-  const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec((value ?? '').trim());
-  if (!match) return null;
-  const date = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
-  return Number.isNaN(date.getTime()) ? null : date;
-};
-
-async function fetchCode(schemeCode: number): Promise<NavQuote | null> {
-  try {
-    const response = await fetch(
-      `${API_BASE_PUBLIC_URL}/${schemeCode}`,
-    );
-    if (!response.ok) return null;
-
-    const body = (await response.json()) as {
-      meta?: { scheme_name?: string; fund_house?: string };
-      data?: Array<{ nav?: string; date?: string }>;
-    };
-    const latest = body.data?.[0];
-    if (!latest) return null;
-
-    const nav = Number(String(latest.nav ?? '').replace(/,/g, '').trim());
-    const date = parseMfApiDate(String(latest.date ?? ''));
-    if (!Number.isFinite(nav) || nav <= 0 || !date) return null;
-
-    return {
-      schemeCode,
-      schemeName: String(body.meta?.scheme_name ?? ''),
-      fundHouse: String(body.meta?.fund_house ?? ''),
-      nav,
-      date,
-    };
-  } catch {
-    // Offline or malformed payload: keep the portfolio usable without a NAV.
+const toQuote = (item: ResolvedItem): NavQuote | null => {
+  const schemeCode = Number(item.schemeCode);
+  const nav = Number(item.nav);
+  const date = item.date ? new Date(item.date) : null;
+  if (
+    !Number.isSafeInteger(schemeCode) ||
+    schemeCode <= 0 ||
+    !Number.isFinite(nav) ||
+    nav <= 0 ||
+    !date ||
+    Number.isNaN(date.getTime())
+  ) {
     return null;
   }
-}
+  return {
+    schemeCode,
+    schemeName: toNullableString(item.schemeName),
+    fundHouse: toNullableString(item.fundHouse),
+    category: toNullableString(item.category),
+    schemeType: toNullableString(item.schemeType),
+    plan: toNullableString(item.plan),
+    option: toNullableString(item.option),
+    isinGrowth: toNullableString(item.isinGrowth),
+    isinReinvest: toNullableString(item.isinReinvest),
+    nav,
+    date,
+  };
+};
 
-export async function latestNav(schemeCode: number): Promise<NavQuote | null> {
-  if (!schemeCode || schemeCode <= 0) return null;
-
-  const cached = codeCache.get(schemeCode);
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
-    return cached.quote;
-  }
-
-  const pending = inFlight.get(schemeCode);
-  if (pending) return pending;
-
-  const future = fetchCode(schemeCode).then((quote) => {
-    codeCache.set(schemeCode, { quote, fetchedAt: Date.now() });
-    return quote;
-  });
-  inFlight.set(schemeCode, future);
+async function readError(response: Response, fallback: string): Promise<string> {
   try {
-    return await future;
-  } finally {
-    inFlight.delete(schemeCode);
+    const body = (await response.json()) as { message?: unknown };
+    if (typeof body.message === 'string' && body.message.trim()) return body.message;
+  } catch {
+    // Not JSON: use the fallback message.
   }
+  return fallback;
 }
 
-/** Fetches many schemes in small parallel chunks. */
-export async function latestNavBatch(
-  schemeCodes: Iterable<number>,
-  chunkSize = 6,
-): Promise<Map<number, NavQuote>> {
-  const unique = [...new Set([...schemeCodes].filter((code) => code > 0))].sort(
-    (a, b) => a - b,
-  );
-  const result = new Map<number, NavQuote>();
-
-  for (let start = 0; start < unique.length; start += chunkSize) {
-    const chunk = unique.slice(start, start + chunkSize);
-    const quotes = await Promise.all(chunk.map((code) => latestNav(code)));
-    quotes.forEach((quote, index) => {
-      if (quote) result.set(chunk[index], quote);
-    });
+async function resolveChunk(
+  chunk: Array<{ code: number; name: string }>,
+): Promise<Array<NavQuote | null>> {
+  const response = await fetch(`${API_BASE_URL}/api/schemes/resolve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ holdings: chunk }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(
+      await readError(response, `Could not reach the NAV service (HTTP ${response.status}).`),
+    );
   }
-
+  const body = (await response.json()) as { resolved?: unknown };
+  const resolved = Array.isArray(body.resolved) ? (body.resolved as ResolvedItem[]) : [];
+  const result: Array<NavQuote | null> = chunk.map(() => null);
+  resolved.forEach((item, position) => {
+    const index =
+      typeof item.index === 'number' && item.index >= 0 && item.index < result.length
+        ? item.index
+        : position;
+    result[index] = toQuote(item);
+  });
   return result;
 }
 
-function bestMatch(schemeName: string, body: unknown): number | null {
-  if (!Array.isArray(body)) return null;
+/**
+ * Resolves each holding to its AMFI scheme and latest NAV. The result keeps
+ * the input order; unresolved or unreachable items are null so the portfolio
+ * still renders with the average-cost estimate.
+ */
+export async function resolveHoldings(
+  holdings: Array<{ code: number; name: string }>,
+): Promise<Array<NavQuote | null>> {
+  const result: Array<NavQuote | null> = holdings.map(() => null);
+  const now = Date.now();
+  const pending: Array<{ index: number; key: string; code: number; name: string }> = [];
 
-  const target = new Set(tokens(schemeName));
-  if (target.size === 0) return null;
-
-  const lower = schemeName.toLowerCase();
-  const wantRegular = lower.includes('regular') || !lower.includes('direct');
-  const wantGrowth = lower.includes('growth') || !lower.includes('idcw');
-
-  let bestCode: number | null = null;
-  let bestScore = 0;
-  let bestOverlap = 0;
-
-  for (const item of body) {
-    if (typeof item !== 'object' || item === null) continue;
-    const candidate = item as { schemeCode?: unknown; schemeName?: unknown };
-    if (typeof candidate.schemeCode !== 'number') continue;
-    if (typeof candidate.schemeName !== 'string') continue;
-
-    const candidateTokens = new Set(tokens(candidate.schemeName));
-    let overlap = 0;
-    for (const token of target) if (candidateTokens.has(token)) overlap += 1;
-    if (overlap === 0) continue;
-
-    const name = candidate.schemeName.toLowerCase();
-    let score = overlap * 10;
-    if (wantRegular && name.includes('regular')) score += 6;
-    if (!wantRegular && name.includes('direct')) score += 6;
-    if (wantRegular && name.includes('direct')) score -= 8;
-    if (wantGrowth && name.includes('growth')) score += 6;
-    score -= Math.min(Math.max(candidateTokens.size - overlap, 0), 5) * 2;
-    if (!wantGrowth && (name.includes('idcw') || name.includes('dividend'))) {
-      score += 4;
+  holdings.forEach((holding, index) => {
+    const code = Number.isFinite(holding.code) ? holding.code : 0;
+    const name = holding.name ?? '';
+    const key = itemKey(code, name);
+    const cached = resolveCache.get(key);
+    if (cached && now - cached.fetchedAt < CACHE_TTL_MS) {
+      result[index] = cached.quote;
+      return;
     }
+    pending.push({ index, key, code, name });
+  });
 
-    if (score > bestScore || (score === bestScore && overlap > bestOverlap)) {
-      bestScore = score;
-      bestOverlap = overlap;
-      bestCode = candidate.schemeCode;
-    }
+  // Collapse identical holdings within one call.
+  const unique = new Map<string, { code: number; name: string }>();
+  for (const item of pending) {
+    if (!unique.has(item.key)) unique.set(item.key, { code: item.code, name: item.name });
   }
+  const entries = [...unique.entries()];
 
-  return bestOverlap >= 2 ? bestCode : null;
-}
-
-async function searchSchemeCode(schemeName: string): Promise<number | null> {
-  const words = tokens(schemeName);
-  if (words.length === 0) return null;
-
-  const queries = [...new Set([words.slice(0, 8).join(' '), words.slice(0, 5).join(' ')])]
-    .filter(Boolean);
-
-  for (const query of queries) {
-    const url = new URL(`${API_BASE_PUBLIC_URL}/search`);
-    url.searchParams.set('q', query);
+  for (let start = 0; start < entries.length; start += RESOLVE_CHUNK) {
+    const chunkEntries = entries.slice(start, start + RESOLVE_CHUNK);
+    let quotes: Array<NavQuote | null>;
     try {
-      const response = await fetch(url.toString());
-      if (!response.ok) continue;
-      const code = bestMatch(schemeName, await response.json());
-      if (code != null) return code;
+      quotes = await resolveChunk(chunkEntries.map(([, value]) => value));
     } catch {
-      return null;
+      // Keep the previous estimate; the next refresh retries.
+      continue;
     }
+    chunkEntries.forEach(([key], position) => {
+      const quote = quotes[position] ?? null;
+      if (quote) resolveCache.set(key, { quote, fetchedAt: Date.now() });
+      else resolveCache.delete(key);
+    });
   }
-  return null;
+
+  for (const item of pending) {
+    const cached = resolveCache.get(item.key);
+    if (cached) result[item.index] = cached.quote;
+  }
+  return result;
 }
 
-/** Latest NAV for a scheme the statement only identified by name. */
-export async function latestNavForName(
-  schemeName: string,
-): Promise<NavQuote | null> {
-  const key = schemeName.trim().toLowerCase();
-  if (!key) return null;
+/** Scheme details, NAV history and returns for one AMFI scheme code. */
+export async function fetchSchemeDetails(code: number): Promise<SchemeDetails> {
+  if (!Number.isSafeInteger(code) || code <= 0) {
+    throw new Error('Invalid scheme code.');
+  }
+  const cached = detailsCache.get(code);
+  if (cached && Date.now() - cached.fetchedAt < DETAILS_TTL_MS) return cached.details;
 
-  const cached = nameCache.get(key);
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) return cached.quote;
-
-  const missedAt = nameMisses.get(key);
-  if (missedAt && Date.now() - missedAt < CACHE_TTL_MS) return null;
-
-  let pending = codeLookups.get(key);
-  if (!pending) {
-    pending = searchSchemeCode(schemeName);
-    codeLookups.set(key, pending);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/schemes/${code}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch {
+    throw new Error('Could not reach the Fundmf NAV service. Check your connection and try again.');
   }
 
-  const code = await pending;
-  if (code == null) {
-    codeLookups.delete(key);
-    nameMisses.set(key, Date.now());
-    return null;
+  if (!response.ok) {
+    throw new Error(
+      await readError(response, `Could not load scheme details (HTTP ${response.status}).`),
+    );
   }
 
-  const quote = await latestNav(code);
-  if (quote) nameCache.set(key, { quote, fetchedAt: Date.now() });
-  return quote;
+  const body = (await response.json()) as { scheme?: SchemeDetails };
+  if (!body.scheme || typeof body.scheme !== 'object') {
+    throw new Error('The NAV service returned an unexpected response.');
+  }
+  detailsCache.set(code, { details: body.scheme, fetchedAt: Date.now() });
+  return body.scheme;
 }

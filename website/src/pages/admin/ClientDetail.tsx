@@ -121,6 +121,13 @@ export default function AdminClientDetailPage() {
 
             {summary ? (
               <>
+                {summary.holdings.some((holding) => !holding.navAvailable) ? (
+                  <div className="alert alert-warning">
+                    Live NAV is unavailable for {summary.holdings.filter((holding) => !holding.navAvailable).length} of {summary.holdings.length} holdings.
+                    Values for those holdings use average purchase cost as an estimate, not a current market quote.
+                  </div>
+                ) : null}
+
                 <div className="stats">
                   <div className="stat">
                     <span>Invested</span>
@@ -172,9 +179,21 @@ export default function AdminClientDetailPage() {
                                 {holding.schemeName}
                               </div>
                               <div className="tiny muted">
-                                {fmtUnits(holding.units)} u · avg {holding.averageNav.toFixed(4)} · nav{' '}
-                                {holding.currentNav.toFixed(4)}
+                                {holding.amfiCode > 0 ? `AMFI ${holding.amfiCode} · ` : ''}
+                                {fmtUnits(holding.units)} u · avg {holding.averageNav.toFixed(4)} ·{' '}
+                                {holding.navAvailable
+                                  ? `NAV ${holding.currentNav.toFixed(4)} · ${fmtDate(holding.navDate ?? null)}`
+                                  : 'Live NAV unavailable · using cost estimate'}
                               </div>
+                              {holding.amfiCode > 0 ? (
+                                <Link
+                                  className="tiny"
+                                  to={`/schemes/${holding.amfiCode}`}
+                                  style={{ fontWeight: 650 }}
+                                >
+                                  Scheme details →
+                                </Link>
+                              ) : null}
                             </div>
                             <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                               <div style={{ fontWeight: 700 }}>

@@ -350,7 +350,7 @@ class ReportExporter {
       for (final holding in summary.holdings)
         <String>[
           holding.schemeName,
-          holding.schemeCode > 0 ? '${holding.schemeCode}' : '',
+          holding.amfiCode > 0 ? '${holding.amfiCode}' : '',
           holding.folioLabel,
           holding.units.toStringAsFixed(3),
           holding.averageNav.toStringAsFixed(4),

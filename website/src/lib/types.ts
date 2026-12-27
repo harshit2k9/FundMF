@@ -16,12 +16,53 @@ export interface UserProfile {
   lastLoginAt?: Date | null;
 }
 
+/** Latest official AMFI NAV quote, resolved to its AMFI scheme code. */
 export interface NavQuote {
+  /** AMFI scheme code (converted from an RTA code when needed). */
   schemeCode: number;
   schemeName: string;
   fundHouse: string;
+  category: string;
+  schemeType: string;
+  plan: string;
+  option: string;
+  isinGrowth: string;
+  isinReinvest: string;
   nav: number;
   date: Date;
+}
+
+export interface NavPoint {
+  /** ISO date yyyy-mm-dd. */
+  date: string;
+  nav: number;
+}
+
+export interface SchemeReturns {
+  oneYear: number | null;
+  threeYear: number | null;
+  fiveYear: number | null;
+  sinceInception: number | null;
+}
+
+/** GET /api/schemes/:code — scheme details, NAV history and returns. */
+export interface SchemeDetails {
+  schemeCode: number;
+  schemeName: string;
+  baseName: string;
+  fundHouse: string;
+  category: string;
+  schemeType: string;
+  plan: string;
+  option: string;
+  isinGrowth: string;
+  isinReinvest: string;
+  nav: number;
+  /** ISO date yyyy-mm-dd of the latest NAV. */
+  date: string;
+  history: NavPoint[];
+  returns: SchemeReturns;
+  source: string;
 }
 
 export type TransactionKind =
@@ -51,8 +92,17 @@ export interface FundTransaction {
 }
 
 export interface SchemeHolding {
+  /** Scheme code stored on the transaction (may be an RTA code or 0). */
   schemeCode: number;
+  /** AMFI scheme code resolved by the backend; 0 when no match was found. */
+  amfiCode: number;
   schemeName: string;
+  fundHouse: string;
+  category: string;
+  schemeType: string;
+  plan: string;
+  option: string;
+  isin: string;
   folios: string[];
   units: number;
   investedAmount: number;

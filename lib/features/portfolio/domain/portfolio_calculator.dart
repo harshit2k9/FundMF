@@ -104,7 +104,14 @@ class PortfolioCalculator {
       holdings.add(
         SchemeHolding(
           schemeCode: bucket.schemeCode,
+          amfiCode: quote?.schemeCode ?? 0,
           schemeName: bucket.schemeName,
+          fundHouse: quote?.fundHouse ?? '',
+          category: quote?.category ?? '',
+          schemeType: quote?.schemeType ?? '',
+          plan: quote?.plan ?? '',
+          option: quote?.option ?? '',
+          isin: quote?.isin ?? '',
           folios: List<String>.unmodifiable(bucket.folios),
           units: bucket.units,
           investedAmount: bucket.costBasis,

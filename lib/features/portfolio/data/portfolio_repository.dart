@@ -6,7 +6,7 @@ import '../domain/portfolio_summary.dart';
 import 'nav_repository.dart';
 
 /// Orchestrates the two data sources the P&L engine needs: CAMS transactions
-/// from Firestore and live NAVs from MFAPI.
+/// from Firestore and live AMFI NAVs from the Fundmf backend.
 class PortfolioRepository {
   PortfolioRepository({
     required TransactionRepository transactions,
@@ -32,43 +32,27 @@ class PortfolioRepository {
   ) async {
     if (transactions.isEmpty) return PortfolioSummary.empty;
 
-    final codes = <int>{
-      for (final transaction in transactions)
-        if (transaction.schemeCode > 0) transaction.schemeCode,
-    };
-    final quotes = await _navs.latestNavBatch(codes);
-
-    final navByKey = <String, NavQuote>{
-      for (final quote in quotes.values)
-        PortfolioCalculator.schemeKeyForCode(quote.schemeCode): quote,
-    };
-
-    // The CAMS R9/R10 feed carries only the RTA scheme code, so these rows
-    // have no AMFI code. Resolve it from the scheme name to keep live
-    // valuation and P&L working.
-    final uncodedNames = <String>{
-      for (final transaction in transactions)
-        if (transaction.schemeCode <= 0 &&
-            transaction.schemeName.trim().isNotEmpty)
-          transaction.schemeName,
-    };
-
-    if (uncodedNames.isNotEmpty) {
-      final namedQuotes = await Future.wait(
-        uncodedNames.map(
-          (name) async => MapEntry<String, NavQuote?>(
-            name,
-            await _navs.latestNavForName(name),
-          ),
-        ),
+    // One lookup per holding. The stored code may be an RTA code or 0, so the
+    // backend resolves the true AMFI code from the code and the scheme name.
+    final holdings = <String, FundTransaction>{};
+    for (final transaction in transactions) {
+      holdings.putIfAbsent(
+        PortfolioCalculator.schemeKeyOf(transaction),
+        () => transaction,
       );
-
-      for (final entry in namedQuotes) {
-        final quote = entry.value;
-        if (quote == null) continue;
-        navByKey[PortfolioCalculator.schemeKeyForName(entry.key)] = quote;
-      }
     }
+
+    final lookups = holdings.entries
+        .map(
+          (entry) => SchemeLookup(
+            key: entry.key,
+            schemeCode: entry.value.schemeCode,
+            schemeName: entry.value.schemeName,
+          ),
+        )
+        .toList(growable: false);
+
+    final Map<String, NavQuote> navByKey = await _navs.resolveHoldings(lookups);
 
     return _calculator.calculate(
       transactions: transactions,

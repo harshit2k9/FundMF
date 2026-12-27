@@ -7,6 +7,8 @@ import { config } from "./config";
 import { initFirebase } from "./firebase";
 import { errorHandler, notFound } from "./middleware/errors";
 import { syncRouter } from "./routes/sync";
+import { navRouter } from "./routes/nav";
+import { schemeRouter } from "./routes/schemes";
 
 export function createApp(): express.Express {
   initFirebase();
@@ -49,6 +51,21 @@ export function createApp(): express.Express {
     },
   });
 
+  // Public market data (AMFI NAVs, scheme details) is read-only and cached;
+  // keep its own limiter so it stays independent from the admin CAMS sync.
+  const navLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 240,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: {
+      error: "rate-limited",
+      message: "Too many NAV requests. Wait a minute and try again.",
+    },
+  });
+
+  app.use("/api", navLimiter, navRouter);
+  app.use("/api", navLimiter, schemeRouter);
   app.use("/api", syncLimiter, syncRouter);
 
   app.use(notFound);

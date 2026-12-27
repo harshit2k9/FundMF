@@ -3,7 +3,14 @@
 class SchemeHolding {
   const SchemeHolding({
     required this.schemeCode,
+    this.amfiCode = 0,
     required this.schemeName,
+    this.fundHouse = '',
+    this.category = '',
+    this.schemeType = '',
+    this.plan = '',
+    this.option = '',
+    this.isin = '',
     required this.folios,
     required this.units,
     required this.investedAmount,
@@ -18,8 +25,18 @@ class SchemeHolding {
     this.navDate,
   });
 
+  /// Scheme code stored on the transaction (may be an RTA code or 0).
   final int schemeCode;
+
+  /// AMFI scheme code resolved by the backend; 0 when no match was found.
+  final int amfiCode;
   final String schemeName;
+  final String fundHouse;
+  final String category;
+  final String schemeType;
+  final String plan;
+  final String option;
+  final String isin;
   final List<String> folios;
 
   /// Net active units (purchases + switches in − redemptions − switches out).
@@ -35,8 +52,9 @@ class SchemeHolding {
   final double allocationPercent;
   final double cagrPercent;
 
-  /// False when MFAPI had no quote — the app then falls back to average NAV so
-  /// the portfolio still renders instead of failing the whole screen.
+  /// False when the NAV service had no quote — the app then falls back to
+  /// average NAV so the portfolio still renders instead of failing the whole
+  /// screen.
   final bool navAvailable;
   final DateTime? navDate;
 
@@ -50,7 +68,14 @@ class SchemeHolding {
   SchemeHolding copyWith({double? allocationPercent, double? cagrPercent}) {
     return SchemeHolding(
       schemeCode: schemeCode,
+      amfiCode: amfiCode,
       schemeName: schemeName,
+      fundHouse: fundHouse,
+      category: category,
+      schemeType: schemeType,
+      plan: plan,
+      option: option,
+      isin: isin,
       folios: folios,
       units: units,
       investedAmount: investedAmount,

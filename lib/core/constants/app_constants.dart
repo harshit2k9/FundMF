@@ -14,9 +14,6 @@ abstract final class AppConstants {
   /// Gmail sender that KFintech uses for statement emails.
   static const String kfintechSender = 'distributorcare@kfintech.com';
 
-  /// Public AMFI NAV provider.
-  static const String mfApiBaseUrl = 'https://api.mfapi.in/mf';
-
   /// Base URL of the Fundmf backend (Express on Render).
   ///
   /// Defaults to the deployed Render service. Override for local work, e.g.
@@ -32,7 +29,15 @@ abstract final class AppConstants {
   /// Must match `server/src/routes/sync.ts`.
   static const String syncPath = '/api/cams/sync';
 
-  /// How long a live NAV quote is reused before hitting MFAPI again.
+  /// Public endpoint that resolves holdings (code + scheme name) to AMFI
+  /// scheme codes, latest NAVs and scheme details.
+  /// Must match `server/src/routes/schemes.ts`.
+  static const String schemeResolvePath = '/api/schemes/resolve';
+
+  /// Scheme details, NAV history and returns for one AMFI scheme code.
+  static String schemeDetailsPath(int code) => '/api/schemes/$code';
+
+  /// How long a live NAV quote is reused before asking the backend again.
   static const Duration navCacheTtl = Duration(minutes: 30);
 
   /// Page titles used by the shell app bars.

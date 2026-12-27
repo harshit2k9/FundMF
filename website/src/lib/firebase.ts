@@ -42,6 +42,4 @@ export const ADMIN_EMAIL = 'fundmfservices@gmail.com';
 
 export const SUPPORT_EMAIL = 'fundmfservices@gmail.com';
 
-export const API_BASE_PUBLIC_URL = 'https://api.mfapi.in/mf';
-
 export const APP_NAME = 'FUNDMF';

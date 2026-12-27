@@ -1,4 +1,4 @@
-import { latestNavBatch, latestNavForName } from './nav';
+import { resolveHoldings } from './nav';
 import type {
   FundTransaction,
   NavQuote,
@@ -152,7 +152,14 @@ export function calculate(
 
     holdings.push({
       schemeCode: bucket.schemeCode,
+      amfiCode: quote?.schemeCode ?? 0,
       schemeName: bucket.schemeName,
+      fundHouse: quote?.fundHouse ?? '',
+      category: quote?.category ?? '',
+      schemeType: quote?.schemeType ?? '',
+      plan: quote?.plan ?? '',
+      option: quote?.option ?? '',
+      isin: quote?.isinGrowth || quote?.isinReinvest || '',
       folios: [...bucket.folios],
       units: bucket.units,
       investedAmount: bucket.costBasis,
@@ -193,38 +200,36 @@ export function calculate(
   };
 }
 
-/** Live NAVs for every scheme in the portfolio, then the summary. */
+/**
+ * Live NAVs for every scheme in the portfolio, then the summary. Each holding
+ * is sent to the backend with its stored code and scheme name; the backend
+ * converts an RTA/CAMS code to the true AMFI code and returns the official
+ * AMFI NAV, scheme name and details.
+ */
 export async function summaryForTransactions(
   transactions: FundTransaction[],
 ): Promise<PortfolioSummary> {
   if (transactions.length === 0) return emptySummary();
 
-  const codes = new Set<number>();
+  const holdingRefs = new Map<string, { key: string; code: number; name: string }>();
   for (const transaction of transactions) {
-    if (transaction.schemeCode > 0) codes.add(transaction.schemeCode);
+    const key = schemeKeyOf(transaction);
+    if (holdingRefs.has(key)) continue;
+    holdingRefs.set(key, {
+      key,
+      code: transaction.schemeCode > 0 ? transaction.schemeCode : 0,
+      name: transaction.schemeName.trim(),
+    });
   }
-  const quotes = await latestNavBatch(codes);
+
+  const refs = [...holdingRefs.values()];
+  const quotes = await resolveHoldings(refs.map(({ code, name }) => ({ code, name })));
 
   const navByKey = new Map<string, NavQuote>();
-  for (const quote of quotes.values()) {
-    navByKey.set(schemeKeyForCode(quote.schemeCode), quote);
-  }
-
-  // The CAMS R9/R10 feed carries only the RTA scheme code, so those rows have no
-  // AMFI code. Resolve it from the scheme name to keep valuation working.
-  const uncodedNames = new Set<string>();
-  for (const transaction of transactions) {
-    if (transaction.schemeCode <= 0 && transaction.schemeName.trim()) {
-      uncodedNames.add(transaction.schemeName);
-    }
-  }
-
-  const resolved = await Promise.all(
-    [...uncodedNames].map(async (name) => [name, await latestNavForName(name)] as const),
-  );
-  for (const [name, quote] of resolved) {
-    if (quote) navByKey.set(schemeKeyForName(name), quote);
-  }
+  refs.forEach((ref, index) => {
+    const quote = quotes[index];
+    if (quote) navByKey.set(ref.key, quote);
+  });
 
   return calculate(transactions, navByKey);
 }

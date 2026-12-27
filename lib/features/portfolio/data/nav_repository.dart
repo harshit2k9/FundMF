@@ -1,17 +1,38 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
-import 'package:intl/intl.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../domain/nav_quote.dart';
+import '../domain/scheme_details.dart';
 
-/// Fetches the latest NAV for an AMFI scheme code from api.mfapi.in.
+/// One holding sent to the backend for NAV resolution.
+class SchemeLookup {
+  const SchemeLookup({
+    required this.key,
+    required this.schemeCode,
+    required this.schemeName,
+  });
+
+  /// Key used by the portfolio calculator to join quotes to holdings.
+  final String key;
+
+  /// Scheme code stored on the transaction (may be an RTA code or 0).
+  final int schemeCode;
+  final String schemeName;
+}
+
+/// NAV and scheme details from the Fundmf backend.
 ///
-/// MFAPI publishes one JSON document per scheme whose `data` array is ordered
-/// newest-first. Quotes are cached for [AppConstants.navCacheTtl] and identical
-/// concurrent requests share a single HTTP call — the dashboard rebuilds on
-/// every transaction snapshot, so this matters.
+/// The backend reads the official AMFI NAV file, converts CAMS/RTA scheme codes
+/// to AMFI codes (by code when it is valid, else by scheme name) and returns
+/// the AMFI NAV, scheme name and details:
+///
+///   POST /api/schemes/resolve   holdings: [{ code, name }]
+///   GET  /api/schemes/:code     details + NAV history + returns
+///
+/// Quotes are cached for [AppConstants.navCacheTtl]. When the backend is
+/// unreachable the portfolio still renders with the average-cost estimate.
 class NavRepository {
   NavRepository({
     http.Client? client,
@@ -21,261 +42,163 @@ class NavRepository {
 
   final http.Client _client;
   final Duration _cacheTtl;
-  final Map<int, _CachedNav> _cache = <int, _CachedNav>{};
-  final Map<int, Future<NavQuote?>> _inFlight = <int, Future<NavQuote?>>{};
-  final Map<String, _CachedNav> _nameCache = <String, _CachedNav>{};
-  final Map<String, DateTime> _nameMisses = <String, DateTime>{};
-  final Map<String, Future<int?>> _codeLookups = <String, Future<int?>>{};
+  final Map<String, _CachedNav> _cache = <String, _CachedNav>{};
+  final Map<int, _CachedDetails> _detailsCache = <int, _CachedDetails>{};
 
-  static final DateFormat _mfApiDate = DateFormat('dd-MM-yyyy');
+  static const int _chunkSize = 100;
+  static const Duration _requestTimeout = Duration(seconds: 25);
 
-  /// Words that describe the plan rather than the fund, so they are ignored
-  /// when matching a CAMS scheme name against MFAPI results.
-  static const Set<String> _stopWords = <String>{
-    'fund',
-    'plan',
-    'scheme',
-    'option',
-    'mutual',
-    'regular',
-    'direct',
-    'growth',
-    'idcw',
-    'dividend',
-    'payout',
-    'reinvestment',
-    'the',
-    'and',
-    'of',
-    'to',
-    'formerly',
-    'known',
-    'as',
-  };
+  static String _itemKey(int code, String name) =>
+      '${code > 0 ? code : 0}|${name.trim().toLowerCase()}';
 
-  static final RegExp _wordSplit = RegExp(r'[^a-z0-9]+');
+  /// Resolves each holding to its AMFI scheme and latest NAV. The result is
+  /// keyed by [SchemeLookup.key]; unresolved holdings are left out.
+  Future<Map<String, NavQuote>> resolveHoldings(List<SchemeLookup> holdings) async {
+    final result = <String, NavQuote>{};
+    if (holdings.isEmpty) return result;
 
-  /// Returns the latest quote, or null when the scheme is unknown/offline.
-  Future<NavQuote?> latestNav(int schemeCode) async {
-    if (schemeCode <= 0) return null;
-
-    final cached = _cache[schemeCode];
-    if (cached != null &&
-        DateTime.now().difference(cached.fetchedAt) < _cacheTtl) {
-      return cached.quote;
+    final now = DateTime.now();
+    final pending = <_PendingResolution>[];
+    for (final holding in holdings) {
+      final cacheKey = _itemKey(holding.schemeCode, holding.schemeName);
+      final cached = _cache[cacheKey];
+      if (cached != null && now.difference(cached.fetchedAt) < _cacheTtl) {
+        if (cached.quote != null) result[holding.key] = cached.quote!;
+        continue;
+      }
+      pending.add(_PendingResolution(holding: holding, cacheKey: cacheKey));
     }
+    if (pending.isEmpty) return result;
 
-    final pending = _inFlight[schemeCode];
-    if (pending != null) return pending;
-
-    final future = _fetch(schemeCode);
-    _inFlight[schemeCode] = future;
-    try {
-      return await future;
-    } finally {
-      _inFlight.remove(schemeCode);
+    // Identical lookups within one call are sent once.
+    final unique = <String, SchemeLookup>{};
+    for (final item in pending) {
+      unique.putIfAbsent(item.cacheKey, () => item.holding);
     }
-  }
+    final entries = unique.entries.toList(growable: false);
 
-  /// Fetches many schemes in small parallel chunks so a large portfolio does
-  /// not open dozens of sockets at once.
-  Future<Map<int, NavQuote>> latestNavBatch(
-    Iterable<int> schemeCodes, {
-    int chunkSize = 6,
-  }) async {
-    final unique = schemeCodes.where((code) => code > 0).toSet().toList()
-      ..sort();
-    final result = <int, NavQuote>{};
-
-    for (var start = 0; start < unique.length; start += chunkSize) {
-      final end = (start + chunkSize).clamp(0, unique.length);
-      final chunk = unique.sublist(start, end);
-      final quotes = await Future.wait(
-        chunk.map((code) => latestNav(code)),
+    for (var start = 0; start < entries.length; start += _chunkSize) {
+      final end = (start + _chunkSize).clamp(0, entries.length);
+      final chunk = entries.sublist(start, end);
+      final quotes = await _resolveChunk(
+        chunk.map((entry) => entry.value).toList(growable: false),
       );
       for (var i = 0; i < chunk.length; i++) {
         final quote = quotes[i];
-        if (quote != null) result[chunk[i]] = quote;
+        if (quote != null) {
+          _cache[chunk[i].key] = _CachedNav(quote);
+        } else {
+          _cache.remove(chunk[i].key);
+        }
       }
     }
 
+    for (final item in pending) {
+      final quote = _cache[item.cacheKey]?.quote;
+      if (quote != null) result[item.holding.key] = quote;
+    }
     return result;
   }
 
-  /// Latest NAV for a scheme that has no AMFI code in the statement.
-  ///
-  /// The CAMS R9/R10 feed only carries the RTA scheme code, so the AMFI code
-  /// is resolved from the scheme name first. Successful matches are cached
-  /// like any other quote; misses back off for [_cacheTtl].
-  Future<NavQuote?> latestNavForName(String schemeName) async {
-    final key = _nameKey(schemeName);
-    if (key.isEmpty) return null;
-
-    final cached = _nameCache[key];
-    if (cached != null &&
-        DateTime.now().difference(cached.fetchedAt) < _cacheTtl) {
-      return cached.quote;
-    }
-
-    final missedAt = _nameMisses[key];
-    if (missedAt != null && DateTime.now().difference(missedAt) < _cacheTtl) {
-      return null;
-    }
-
-    final code = await _resolveSchemeCode(key, schemeName);
-    if (code == null) {
-      _nameMisses[key] = DateTime.now();
-      return null;
-    }
-
-    final quote = await latestNav(code);
-    if (quote == null) return null;
-    _nameCache[key] = _CachedNav(quote);
-    return quote;
-  }
-
-  String _nameKey(String schemeName) => schemeName.trim().toLowerCase();
-
-  Future<int?> _resolveSchemeCode(String key, String schemeName) async {
-    final pending = _codeLookups[key];
-    if (pending != null) return pending;
-
-    final future = _searchSchemeCode(schemeName);
-    _codeLookups[key] = future;
-    final code = await future;
-    // Do not cache a transient failure (offline) for the whole session.
-    if (code == null) _codeLookups.remove(key);
-    return code;
-  }
-
-  Future<int?> _searchSchemeCode(String schemeName) async {
-    final tokens = _tokens(schemeName);
-    if (tokens.isEmpty) return null;
-
-    final queries = <String>{
-      tokens.take(8).join(' '),
-      tokens.take(5).join(' '),
-    }.where((query) => query.isNotEmpty);
-
-    for (final query in queries) {
-      final uri = Uri.parse('${AppConstants.mfApiBaseUrl}/search')
-          .replace(queryParameters: <String, String>{'q': query});
-      try {
-        final response = await _client
-            .get(uri)
-            .timeout(const Duration(seconds: 12));
-        if (response.statusCode != 200) continue;
-
-        final code = _bestMatch(schemeName, jsonDecode(response.body));
-        if (code != null) return code;
-      } catch (_) {
-        // Offline or malformed payload: try again on the next dashboard load.
-        return null;
-      }
-    }
-
-    return null;
-  }
-
-  /// Picks the closest regular-plan growth scheme from the search results.
-  int? _bestMatch(String schemeName, dynamic body) {
-    if (body is! List) return null;
-
-    final target = _tokens(schemeName).toSet();
-    if (target.isEmpty) return null;
-
-    final lower = schemeName.toLowerCase();
-    final wantRegular = lower.contains('regular') || !lower.contains('direct');
-    final wantGrowth = lower.contains('growth') || !lower.contains('idcw');
-
-    int? bestCode;
-    var bestScore = 0;
-    var bestOverlap = 0;
-
-    for (final item in body) {
-      if (item is! Map) continue;
-      final code = item['schemeCode'];
-      final name = item['schemeName'];
-      if (code is! int || name is! String) continue;
-
-      final candidateTokens = _tokens(name).toSet();
-      final overlap = target.intersection(candidateTokens).length;
-      if (overlap == 0) continue;
-
-      final candidate = name.toLowerCase();
-      var score = overlap * 10;
-      if (wantRegular && candidate.contains('regular')) score += 6;
-      if (!wantRegular && candidate.contains('direct')) score += 6;
-      if (wantRegular && candidate.contains('direct')) score -= 8;
-      if (wantGrowth && candidate.contains('growth')) score += 6;
-      // Prefer the exact scheme over a longer look-alike (e.g. an "Omni FOF"
-      // variant of the same fund house).
-      score -= (candidateTokens.length - overlap).clamp(0, 5).toInt() * 2;
-      if (!wantGrowth &&
-          (candidate.contains('idcw') || candidate.contains('dividend'))) {
-        score += 4;
-      }
-
-      if (score > bestScore || (score == bestScore && overlap > bestOverlap)) {
-        bestScore = score;
-        bestOverlap = overlap;
-        bestCode = code;
-      }
-    }
-
-    // One shared word (usually the fund house) is not enough to trust.
-    return bestOverlap >= 2 ? bestCode : null;
-  }
-
-  /// Significant, de-duplicated words of a scheme name, in order.
-  List<String> _tokens(String name) {
-    var cleaned = name.toLowerCase();
-    final formerly = cleaned.indexOf('(formerly');
-    if (formerly > 0) cleaned = cleaned.substring(0, formerly);
-
-    final seen = <String>{};
-    final tokens = <String>[];
-    for (final word in cleaned.split(_wordSplit)) {
-      if (word.length < 2 || _stopWords.contains(word)) continue;
-      if (seen.add(word)) tokens.add(word);
-    }
-    return tokens;
-  }
-
-  Future<NavQuote?> _fetch(int schemeCode) async {
+  Future<List<NavQuote?>> _resolveChunk(List<SchemeLookup> chunk) async {
+    final result = List<NavQuote?>.filled(chunk.length, null);
     try {
       final response = await _client
-          .get(Uri.parse('${AppConstants.mfApiBaseUrl}/$schemeCode'))
-          .timeout(const Duration(seconds: 12));
+          .post(
+            Uri.parse('${AppConstants.apiBaseUrl}${AppConstants.schemeResolvePath}'),
+            headers: const <String, String>{
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode(<String, dynamic>{
+              'holdings': chunk
+                  .map(
+                    (item) => <String, dynamic>{
+                      'code': item.schemeCode > 0 ? item.schemeCode : 0,
+                      'name': item.schemeName,
+                    },
+                  )
+                  .toList(growable: false),
+            }),
+          )
+          .timeout(_requestTimeout);
+      if (response.statusCode != 200) return result;
+
+      final body = jsonDecode(response.body);
+      final resolved = body is Map ? body['resolved'] : null;
+      if (resolved is! List) return result;
+
+      for (var position = 0; position < resolved.length; position++) {
+        final item = resolved[position];
+        if (item is! Map<String, dynamic>) continue;
+        final rawIndex = item['index'];
+        final index = rawIndex is int && rawIndex >= 0 && rawIndex < chunk.length
+            ? rawIndex
+            : position;
+        if (index < 0 || index >= chunk.length) continue;
+        final quote = _quoteFromJson(item);
+        if (quote != null) result[index] = quote;
+      }
+    } catch (_) {
+      // Offline or backend asleep: the portfolio falls back to average cost.
+    }
+    return result;
+  }
+
+  NavQuote? _quoteFromJson(Map<String, dynamic> item) {
+    final rawCode = item['schemeCode'];
+    final code = rawCode is int
+        ? rawCode
+        : (rawCode is num ? rawCode.toInt() : int.tryParse('${rawCode ?? ''}') ?? 0);
+    final rawNav = item['nav'];
+    final nav = rawNav is num ? rawNav.toDouble() : double.tryParse('${rawNav ?? ''}');
+    final date = DateTime.tryParse((item['date'] ?? '').toString());
+    if (code <= 0 || nav == null || nav <= 0 || date == null) return null;
+
+    final isinGrowth = (item['isinGrowth'] ?? '').toString();
+    final isinReinvest = (item['isinReinvest'] ?? '').toString();
+    return NavQuote(
+      schemeCode: code,
+      schemeName: (item['schemeName'] ?? '').toString(),
+      fundHouse: (item['fundHouse'] ?? '').toString(),
+      category: (item['category'] ?? '').toString(),
+      schemeType: (item['schemeType'] ?? '').toString(),
+      plan: (item['plan'] ?? '').toString(),
+      option: (item['option'] ?? '').toString(),
+      isin: isinGrowth.isNotEmpty ? isinGrowth : isinReinvest,
+      nav: nav,
+      date: date,
+    );
+  }
+
+  /// Scheme details, NAV history and returns for one AMFI scheme code.
+  Future<SchemeDetails?> schemeDetails(int amfiCode) async {
+    if (amfiCode <= 0) return null;
+
+    final cached = _detailsCache[amfiCode];
+    if (cached != null && DateTime.now().difference(cached.fetchedAt) < _cacheTtl) {
+      return cached.details;
+    }
+
+    try {
+      final response = await _client
+          .get(
+            Uri.parse(
+              '${AppConstants.apiBaseUrl}${AppConstants.schemeDetailsPath(amfiCode)}',
+            ),
+            headers: const <String, String>{'Accept': 'application/json'},
+          )
+          .timeout(_requestTimeout);
       if (response.statusCode != 200) return null;
 
       final body = jsonDecode(response.body);
-      if (body is! Map<String, dynamic>) return null;
+      final scheme = body is Map ? body['scheme'] : null;
+      if (scheme is! Map<String, dynamic>) return null;
 
-      final meta = body['meta'];
-      final data = body['data'];
-      if (data is! List || data.isEmpty) return null;
-
-      final latest = data.first;
-      if (latest is! Map) return null;
-
-      final navText = (latest['nav'] ?? '').toString().replaceAll(',', '').trim();
-      final nav = double.tryParse(navText);
-      final date = _mfApiDate.tryParse((latest['date'] ?? '').toString().trim());
-      if (nav == null || nav <= 0 || date == null) return null;
-
-      final metaMap = meta is Map ? meta : const <String, dynamic>{};
-      final quote = NavQuote(
-        schemeCode: schemeCode,
-        schemeName: (metaMap['scheme_name'] ?? '').toString(),
-        fundHouse: (metaMap['fund_house'] ?? '').toString(),
-        nav: nav,
-        date: date,
-      );
-      _cache[schemeCode] = _CachedNav(quote);
-      return quote;
+      final details = SchemeDetails.fromJson(scheme);
+      _detailsCache[amfiCode] = _CachedDetails(details);
+      return details;
     } catch (_) {
-      // Offline or malformed payload: keep the portfolio usable without a NAV.
       return null;
     }
   }
@@ -283,9 +206,23 @@ class NavRepository {
   void dispose() => _client.close();
 }
 
+class _PendingResolution {
+  const _PendingResolution({required this.holding, required this.cacheKey});
+
+  final SchemeLookup holding;
+  final String cacheKey;
+}
+
 class _CachedNav {
   _CachedNav(this.quote) : fetchedAt = DateTime.now();
 
-  final NavQuote quote;
+  final NavQuote? quote;
+  final DateTime fetchedAt;
+}
+
+class _CachedDetails {
+  _CachedDetails(this.details) : fetchedAt = DateTime.now();
+
+  final SchemeDetails details;
   final DateTime fetchedAt;
 }
