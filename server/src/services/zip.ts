@@ -81,7 +81,8 @@ function translateError(error: unknown, archiveName: string): Error {
   if (/invalid password|password|encrypted/i.test(message)) {
     return new Error(
       `Could not open ${archiveName}: zip password is missing or incorrect. ` +
-        "Check CAMS_ZIP_PASSWORD on the server.",
+        "Check CAMS_ZIP_PASSWORD / KFINTECH_ZIP_PASSWORD on the server. " +
+        "KFintech reports use the password entered when the report was requested.",
     );
   }
   return new Error(`Could not read ${archiveName}: ${message}`);

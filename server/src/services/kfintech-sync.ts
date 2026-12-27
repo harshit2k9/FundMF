@@ -153,6 +153,9 @@ function isDownloadLink(link: string): boolean {
     return false;
   }
   if (NON_DOWNLOAD_PATH.test(lower) || NON_DOWNLOAD_QUERY.test(lower)) return false;
+  // Footer links to subscription settings and unsub pages are not statements,
+  // even though their host carries the KFintech name.
+  if (/(unsub|subscribe|optout)/i.test(lower)) return false;
   if (TRACKER_HOST.test(lower)) return false;
   // Prefer links that look like file downloads or KFintech portals.
   if (lower.includes("download") || lower.includes(".zip") || lower.includes(".csv") || lower.includes(".txt")) {
@@ -461,7 +464,14 @@ async function readMessage(
   const decoded = rawLinks
     .map((link) => decodeTrackerLink(link))
     .filter((link): link is string => Boolean(link));
-  const links = [...new Set([...decoded, ...rawLinks])];
+  // When a tracker link decodes to its real destination, keep only the
+  // destination; fetching both doubled the requests and the time budget.
+  const links = [
+    ...new Set([
+      ...decoded,
+      ...rawLinks.filter((link) => decodeTrackerLink(link) === null),
+    ]),
+  ];
   // Drop obvious non-download links (images, unsubscribe, mailto) so we do not
   // waste minutes fetching them.
   const candidates = links.filter((link) => isDownloadLink(link));
