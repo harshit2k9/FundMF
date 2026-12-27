@@ -33,7 +33,7 @@ const SYNC_STATE = "settings/sync_state";
  * Bump when the mapping changes so already imported rows are rewritten.
  * 4: rows carry the AMFI scheme code resolved from the scheme name.
  */
-const DATA_VERSION = 4;
+const DATA_VERSION = 6;
 
 /** Serialises manual triggers inside one process so two runs cannot overlap. */
 let inProgress = false;
@@ -268,6 +268,30 @@ function sameTransaction(
  * Writes mapped rows in bulk so re-syncs stay idempotent **and** refresh rows
  * that an older build imported with the wrong scheme, type or units.
  */
+async function deleteRejectedTransactions(ids: Iterable<string>): Promise<number> {
+  const unique = [...new Set(ids)].filter(Boolean);
+  if (unique.length === 0) return 0;
+  const database = firestore();
+  const collection = database.collection("transactions");
+  let deleted = 0;
+  for (let start = 0; start < unique.length; start += 400) {
+    const refs = unique.slice(start, start + 400).map((id) => collection.doc(id));
+    const snapshots = await database.getAll(...refs);
+    const batch = database.batch();
+    let count = 0;
+    for (let index = 0; index < refs.length; index += 1) {
+      if (!snapshots[index].exists) continue;
+      batch.delete(refs[index]);
+      count += 1;
+    }
+    if (count > 0) {
+      await batch.commit();
+      deleted += count;
+    }
+  }
+  return deleted;
+}
+
 async function upsertTransactions(
   transactions: ParsedTransaction[],
   messageId: string,
@@ -393,7 +417,7 @@ async function repairRecentStatements(
   const list = await gmail.users.messages.list({
     userId: "me",
     q: `from:${config.camsSender} has:attachment (filename:zip OR filename:csv)`,
-    maxResults: Math.min(config.maxMessages, 8),
+    maxResults: config.maxMessages,
   });
 
   for (const message of list.data.messages ?? []) {
@@ -404,14 +428,17 @@ async function repairRecentStatements(
       // Attachment errors are already reported by the normal pass.
       const bundle = await readMessage(gmail, messageId, []);
       const mapped: ParsedTransaction[] = [];
+      const rejectedIds: string[] = [];
 
       for (const file of bundle.files) {
         for (const row of extractRows(file.text)) {
           const entry = mapTransactionRow(row, directory);
           if (entry.transaction) mapped.push(entry.transaction);
+          if (entry.rejectedTransactionId) rejectedIds.push(entry.rejectedTransactionId);
         }
       }
 
+      await deleteRejectedTransactions(rejectedIds);
       if (mapped.length === 0) continue;
       await applyAmfiCodes(amfi, mapped);
       const result = await upsertTransactions(mapped, messageId, resolveUid);
@@ -533,8 +560,10 @@ export async function runCamsSync(
 
         let fileRows = 0;
         const mappedRows: ParsedTransaction[] = [];
+        const rejectedIds: string[] = [];
         for (const row of rows) {
           const mapped = mapTransactionRow(row, directory);
+          if (mapped.rejectedTransactionId) rejectedIds.push(mapped.rejectedTransactionId);
           if (mapped.unmapped) {
             unmappedRows += 1;
             continue;
@@ -544,6 +573,7 @@ export async function runCamsSync(
           fileRows += 1;
           mappedRows.push(mapped.transaction);
         }
+        await deleteRejectedTransactions(rejectedIds);
 
         if (mappedRows.length > 0) {
           await applyAmfiCodes(amfi, mappedRows);
