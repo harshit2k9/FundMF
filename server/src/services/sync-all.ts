@@ -8,8 +8,13 @@ export async function runFullSync(
   actor = "",
 ): Promise<SyncSummary> {
   const startedAt = new Date();
-  const cams = await runCamsSync(trigger, actor);
-  const kfintech = await runKfintechSync(trigger, actor);
+  // CAMS and KFintech scan different sender addresses and write different
+  // AMCs, so run them side by side. Sequential runs doubled the wait and
+  // pushed the HTTP request past the clients' 120 second timeout.
+  const [cams, kfintech] = await Promise.all([
+    runCamsSync(trigger, actor),
+    runKfintechSync(trigger, actor),
+  ]);
 
   const errors = [...cams.errors, ...kfintech.errors];
   const fatalError = cams.status === "failed" || kfintech.status === "failed";

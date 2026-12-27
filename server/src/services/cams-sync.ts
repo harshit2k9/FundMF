@@ -680,6 +680,7 @@ export async function runCamsSync(
       .collection("sync_logs")
       .add({
         ...summary,
+        source: "cams",
         startedAt: Timestamp.fromDate(startedAt),
         finishedAt: Timestamp.fromDate(finishedAt),
         actor,

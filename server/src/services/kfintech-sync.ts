@@ -26,6 +26,25 @@ import { extractStatementFiles, type StatementFile } from "./zip";
 
 const FOLIO_DOCUMENT = "settings/folio_directory";
 const MAX_STORED_FOLIOS = 5000;
+/**
+ * Hard wall-clock budget for one KFintech run. Statement links can be slow or
+ * stream very large pages; without a deadline one run could hang for minutes,
+ * hit the Render health check and restart the service before it writes a log.
+ * Leftover unread emails are picked up by the next sync.
+ */
+const SYNC_BUDGET_MS = 60_000;
+const MAX_LINKS_PER_MESSAGE = 3;
+const MAX_NESTED_LINKS = 2;
+const KFIN_DOWNLOAD_TIMEOUT_MS = 12_000;
+const KFIN_MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024;
+
+const remainingMs = (deadline: number): number => deadline - Date.now();
+/** True when too little time is left to start another download. */
+const budgetReached = (deadline: number): boolean => remainingMs(deadline) < 1500;
+const downloadOptions = (deadline: number) => ({
+  timeoutMs: Math.max(1000, Math.min(KFIN_DOWNLOAD_TIMEOUT_MS, remainingMs(deadline))),
+  maxBytes: KFIN_MAX_DOWNLOAD_BYTES,
+});
 
 let inProgress = false;
 
@@ -248,25 +267,28 @@ function looksLikeHtml(data: Buffer): boolean {
  */
 const REPORT_PENDING = /\b(report (is )?(being )?(generat|prepar)|generating|processing|please wait|try again|not ready|in progress)\b/i;
 
-async function retryWhilePending(link: string, data: Buffer): Promise<Buffer> {
+async function retryWhilePending(
+  link: string,
+  data: Buffer,
+  deadline: number,
+): Promise<Buffer> {
   if (!looksLikeHtml(data)) return data;
   if (!REPORT_PENDING.test(data.toString("utf8").slice(0, 4000))) return data;
 
   let latest = data;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    await sleep(3000 * attempt);
-    try {
-      const retry = await downloadUrl(link);
-      if (retry.length === 0) continue;
+  if (remainingMs(deadline) < 5000) return latest;
+  await sleep(2500);
+  try {
+    const retry = await downloadUrl(link, downloadOptions(deadline));
+    if (retry.length > 0) {
       latest = retry;
       if (!looksLikeHtml(retry)) return retry;
-    } catch (error) {
-      logger.warn("KFintech report retry failed", {
-        link,
-        attempt,
-        error,
-      });
     }
+  } catch (error) {
+    logger.warn("KFintech report retry failed", {
+      link,
+      error,
+    });
   }
   return latest;
 }
@@ -280,6 +302,7 @@ async function processDownloaded(
   failuresRef: { value: number },
   visited: Set<string>,
   depth: number,
+  deadline: number,
 ): Promise<void> {
   if (data.length === 0) {
     failuresRef.value += 1;
@@ -287,7 +310,7 @@ async function processDownloaded(
     return;
   }
 
-  if (depth === 0) data = await retryWhilePending(link, data);
+  if (depth === 0) data = await retryWhilePending(link, data, deadline);
 
   const isHtml = looksLikeHtml(data);
 
@@ -296,11 +319,12 @@ async function processDownloaded(
     if (depth < 1) {
       const html = data.toString("utf8");
       const nestedLinks = extractDownloadLinksFromHtml(html);
-      for (const nested of nestedLinks.slice(0, 5)) {
+      for (const nested of nestedLinks.slice(0, MAX_NESTED_LINKS)) {
         if (visited.has(nested)) continue;
+        if (budgetReached(deadline)) break;
         visited.add(nested);
         try {
-          const nestedData = await downloadUrl(nested);
+          const nestedData = await downloadUrl(nested, downloadOptions(deadline));
           await processDownloaded(
             messageId,
             nested,
@@ -310,6 +334,7 @@ async function processDownloaded(
             failuresRef,
             visited,
             depth + 1,
+            deadline,
           );
         } catch (error) {
           failuresRef.value += 1;
@@ -387,6 +412,7 @@ async function readMessage(
   gmail: ReturnType<typeof createGmailClient>,
   messageId: string,
   errors: string[],
+  deadline: number,
 ): Promise<MessageBundle> {
   const detail = await gmail.users.messages.get({
     userId: "me",
@@ -444,7 +470,7 @@ async function readMessage(
   const ranked = [...(candidates.length > 0 ? candidates : links)].sort(
     (left, right) => linkScore(right) - linkScore(left),
   );
-  const toFetch = ranked.slice(0, 10);
+  const toFetch = ranked.slice(0, MAX_LINKS_PER_MESSAGE);
   if (toFetch.length === 0) {
     errors.push(`Message ${messageId}: no statement attachment or download link found`);
     return { messageId, files: [], failures: 1 };
@@ -455,8 +481,13 @@ async function readMessage(
   const visited = new Set<string>(toFetch);
 
   for (const link of toFetch) {
+    if (budgetReached(deadline)) {
+      failuresRef.value += 1;
+      errors.push(`Message ${messageId}: KFintech time limit reached before downloading ${link}`);
+      break;
+    }
     try {
-      const data = await downloadUrl(link);
+      const data = await downloadUrl(link, downloadOptions(deadline));
       await processDownloaded(
         messageId,
         link,
@@ -466,6 +497,7 @@ async function readMessage(
         failuresRef,
         visited,
         0,
+        deadline,
       );
     } catch (error) {
       failuresRef.value += 1;
@@ -480,6 +512,7 @@ async function readMessage(
 async function backfillFolioMaster(
   gmail: ReturnType<typeof createGmailClient>,
   directory: FolioDirectory,
+  deadline: number,
 ): Promise<number> {
   const list = await gmail.users.messages.list({
     userId: "me",
@@ -489,11 +522,12 @@ async function backfillFolioMaster(
 
   let rows = 0;
   for (const message of list.data.messages ?? []) {
+    if (budgetReached(deadline)) break;
     const messageId = message.id;
     if (!messageId) continue;
 
     try {
-      const bundle = await readMessage(gmail, messageId, []);
+      const bundle = await readMessage(gmail, messageId, [], deadline);
       for (const file of bundle.files) {
         if (!isFolioMasterCsv(file.text)) continue;
         rows += parseFolioMaster(file.text, directory);
@@ -652,6 +686,7 @@ export async function runKfintechSync(
 
   inProgress = true;
   const startedAt = new Date();
+  const deadline = startedAt.getTime() + SYNC_BUDGET_MS;
   const errors: string[] = [];
 
   let messagesScanned = 0;
@@ -662,6 +697,7 @@ export async function runKfintechSync(
   let transactionsUpdated = 0;
   let duplicatesSkipped = 0;
   let fatalError = "";
+  let timedOut = false;
 
   try {
     const gmail = createGmailClient();
@@ -678,63 +714,72 @@ export async function runKfintechSync(
     const messages = list.data.messages ?? [];
     messagesScanned = messages.length;
 
-    const bundles: { messageId: string; files: StatementFile[]; failures: number }[] =
-      [];
-    for (const message of messages) {
-      const messageId = message.id;
-      if (!messageId) continue;
-
-      try {
-        const bundle = await readMessage(gmail, messageId, errors);
-        bundles.push(bundle);
-      } catch (error) {
-        errors.push(`Message ${messageId}: ${describeError(error)}`);
-        logger.error("KFintech message download failed", { messageId, error });
-      }
-    }
-
+    // The folio master is shared with the CAMS sync and stored in Firestore.
+    // Load it first so every email can be mapped and written in one pass,
+    // instead of keeping all downloaded CSV text in memory until the end.
     const directory = await loadFolioDirectory();
-    let masterRows = 0;
-    for (const bundle of bundles) {
-      for (const file of bundle.files) {
-        if (!isFolioMasterCsv(file.text)) continue;
-        const rows = parseFolioMaster(file.text, directory);
-        masterRows += rows;
-        if (rows === 0) {
-          errors.push(
-            `Message ${bundle.messageId}/${file.filename}: no investor rows found`,
-          );
-        }
-      }
-    }
-    if (masterRows === 0) {
-      masterRows += await backfillFolioMaster(gmail, directory);
-    }
-
-    if (masterRows > 0) await storeFolioDirectory(directory);
-    foliosMapped = directory.size;
-
     const resolveUid = createUidResolver();
     // KFintech prints only the RTA scheme code, so resolve the AMFI code from
     // the scheme name; otherwise the app cannot price those funds.
     const amfi = await AmfiCodeResolver.load();
 
-    for (const bundle of bundles) {
+    // No stored directory yet: look for the investor master in recent mail.
+    if (directory.size === 0) {
+      const rows = await backfillFolioMaster(gmail, directory, deadline);
+      if (rows > 0) {
+        await storeFolioDirectory(directory);
+        logger.info("Loaded the KFintech investor master", { rows });
+      }
+    }
+    foliosMapped = directory.size;
+
+    for (const message of messages) {
+      if (budgetReached(deadline)) {
+        timedOut = true;
+        break;
+      }
+      const messageId = message.id;
+      if (!messageId) continue;
+
+      let bundle: MessageBundle;
+      try {
+        bundle = await readMessage(gmail, messageId, errors, deadline);
+      } catch (error) {
+        errors.push(`Message ${messageId}: ${describeError(error)}`);
+        logger.error("KFintech message download failed", { messageId, error });
+        if (budgetReached(deadline)) {
+          timedOut = true;
+          break;
+        }
+        continue;
+      }
       attachmentsParsed += bundle.files.length;
 
+      let refreshedMaster = false;
       for (const file of bundle.files) {
         const rows = extractRows(file.text);
         if (rows.length === 0) {
           // Silently dropping an unrecognised layout is how the Karvy tape
           // (TD_ACNO / TD_PRDT / TD_AMT ...) went missing: log its columns.
           logger.warn("Ignored a KFintech CSV with no recognised header", {
-            messageId: bundle.messageId,
+            messageId,
             filename: file.filename,
             columns: headerTokens(file.text).slice(0, 24).join(", "),
           });
           continue;
         }
-        if (isFolioMasterCsv(file.text)) continue;
+
+        if (isFolioMasterCsv(file.text)) {
+          const parsed = parseFolioMaster(file.text, directory);
+          if (parsed === 0) {
+            errors.push(
+              `Message ${messageId}/${file.filename}: no investor rows found`,
+            );
+          } else {
+            refreshedMaster = true;
+          }
+          continue;
+        }
 
         let fileRows = 0;
         const mappedRows: ParsedTransaction[] = [];
@@ -754,7 +799,7 @@ export async function runKfintechSync(
           await applyAmfiCodes(amfi, mappedRows);
           const outcome = await upsertTransactions(
             mappedRows,
-            bundle.messageId,
+            messageId,
             resolveUid,
           );
           transactionsCreated += outcome.created;
@@ -764,26 +809,44 @@ export async function runKfintechSync(
 
         if (fileRows === 0 && directory.size === 0) {
           errors.push(
-            `Message ${bundle.messageId}/${file.filename}: no investor master known yet`,
+            `Message ${messageId}/${file.filename}: no investor master known yet`,
           );
         } else if (fileRows === 0) {
           const columns = headerTokens(file.text).slice(0, 24).join(", ");
           errors.push(
-            `Message ${bundle.messageId}/${file.filename}: no rows could be mapped (columns: ${columns || "none detected"})`,
+            `Message ${messageId}/${file.filename}: no rows could be mapped (columns: ${columns || "none detected"})`,
           );
         }
+      }
+
+      if (refreshedMaster) {
+        await storeFolioDirectory(directory);
+        foliosMapped = directory.size;
       }
 
       // Consume a message once it has yielded at least one statement, even if
       // a secondary link failed. Keeping it unread re-downloaded the same 25
       // emails on every run and took minutes each time.
-      if (bundle.failures > 0 && bundle.files.length === 0) continue;
+      if (bundle.failures > 0 && bundle.files.length === 0) {
+        if (budgetReached(deadline)) {
+          timedOut = true;
+          break;
+        }
+        continue;
+      }
 
-      await markProcessed(gmail, bundle.messageId, labelId);
+      await markProcessed(gmail, messageId, labelId);
       logger.info("Processed KFintech email", {
-        messageId: bundle.messageId,
+        messageId,
         files: bundle.files.length,
       });
+    }
+
+    if (timedOut) {
+      errors.push(
+        `KFintech sync stopped at the ${Math.round(SYNC_BUDGET_MS / 1000)} second limit. ` +
+          "Unread KFintech emails left over are scanned on the next run.",
+      );
     }
 
     if (unmappedRows > 0) {
@@ -830,6 +893,7 @@ export async function runKfintechSync(
       .collection("sync_logs")
       .add({
         ...summary,
+        source: "kfintech",
         startedAt: Timestamp.fromDate(startedAt),
         finishedAt: Timestamp.fromDate(finishedAt),
         actor,

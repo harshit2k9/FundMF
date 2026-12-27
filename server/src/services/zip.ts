@@ -13,7 +13,13 @@ export interface StatementFile {
 /** Guard rails so a malformed or hostile archive cannot exhaust memory. */
 const MAX_ENTRIES = 200;
 const MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+/** Total uncompressed bytes one archive (and its nested archives) may use. */
+const MAX_TOTAL_BYTES = 48 * 1024 * 1024;
 const MAX_DEPTH = 2;
+
+interface ZipBudget {
+  remaining: number;
+}
 
 /** Document attachments that ride along in the same mailbox (KYC forms). */
 const BINARY_EXTENSIONS = [
@@ -92,6 +98,7 @@ export async function extractStatementFiles(
   password: string,
   archiveName = "statement.zip",
   depth = 0,
+  budget: ZipBudget = { remaining: MAX_TOTAL_BYTES },
 ): Promise<StatementFile[]> {
   const reader = new ZipReader(
     new Uint8ArrayReader(new Uint8Array(archive)),
@@ -118,6 +125,11 @@ export async function extractStatementFiles(
           `${name} is too large to import (${entry.uncompressedSize} bytes).`,
         );
       }
+      if (entry.uncompressedSize > budget.remaining) {
+        throw new Error(
+          `${archiveName} expands to more than ${Math.round(MAX_TOTAL_BYTES / (1024 * 1024))} MB; skipped.`,
+        );
+      }
 
       // CAMS sometimes ships <report>.zip containing <report>.zip.
       if (lower.endsWith(".zip")) {
@@ -126,12 +138,14 @@ export async function extractStatementFiles(
           new Uint8ArrayWriter(),
         )) as Uint8Array;
         if (nested.length === 0) continue;
+        budget.remaining -= nested.length;
         files.push(
           ...(await extractStatementFiles(
             Buffer.from(nested),
             password,
             name,
             depth + 1,
+            budget,
           )),
         );
         continue;
@@ -142,6 +156,12 @@ export async function extractStatementFiles(
       const bytes = (await entry.getData(
         new Uint8ArrayWriter(),
       )) as Uint8Array;
+      if (bytes.length > budget.remaining) {
+        throw new Error(
+          `${archiveName} expands to more than ${Math.round(MAX_TOTAL_BYTES / (1024 * 1024))} MB; skipped.`,
+        );
+      }
+      budget.remaining -= bytes.length;
       const text = decodeText(bytes);
       if (lower.endsWith(".csv") || lower.endsWith(".txt")) {
         csvEntriesSeen += 1;

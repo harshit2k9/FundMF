@@ -36,10 +36,30 @@ export function collectStatementParts(
   return acc;
 }
 
-/** Downloads an attachment as raw bytes (a zip cannot be read as text). */
-export async function downloadUrl(url: string): Promise<Buffer> {
+/** Default download limits: 15 seconds and 16 MiB per file. */
+export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 15_000;
+export const DEFAULT_MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024;
+
+export interface DownloadOptions {
+  timeoutMs?: number;
+  maxBytes?: number;
+}
+
+/**
+ * Downloads an attachment as raw bytes (a zip cannot be read as text).
+ *
+ * The body is read as a stream with a hard byte cap, so a huge or endless
+ * response (some report links stream HTML or large archives) is aborted
+ * instead of filling the process memory and restarting the service.
+ */
+export async function downloadUrl(
+  url: string,
+  options: DownloadOptions = {},
+): Promise<Buffer> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS;
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_DOWNLOAD_BYTES;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
+  const timeout = setTimeout(() => controller.abort(), Math.max(1000, timeoutMs));
   try {
     const response = await fetch(url, {
       redirect: "follow",
@@ -53,7 +73,45 @@ export async function downloadUrl(url: string): Promise<Buffer> {
     if (!response.ok) {
       throw new Error(`Download failed: HTTP ${response.status} for ${url}`);
     }
-    return Buffer.from(await response.arrayBuffer());
+
+    const declared = Number(response.headers.get("content-length") ?? "");
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      controller.abort();
+      throw new Error(
+        `Download is too large (${declared} bytes, limit ${maxBytes}); skipped`,
+      );
+    }
+
+    if (!response.body) {
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length > maxBytes) {
+        throw new Error(`Download is too large (${buffer.length} bytes, limit ${maxBytes}); skipped`);
+      }
+      return buffer;
+    }
+
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          controller.abort();
+          await reader.cancel().catch(() => undefined);
+          throw new Error(
+            `Download is too large (over ${maxBytes} bytes); skipped`,
+          );
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally {
+      reader.releaseLock?.();
+    }
+    return Buffer.concat(chunks, total);
   } finally {
     clearTimeout(timeout);
   }
