@@ -1,8 +1,8 @@
 import { APK_SIZE_LABEL, APK_URL } from '../lib/firebase';
 
 /**
- * Direct APK download. `VITE_APK_URL` points at wherever the binary is hosted;
- * by default the site serves it from /fundmf-release.apk.
+ * Direct APK download. By default this points at the APK asset on the GitHub
+ * Releases "latest" release; `VITE_APK_URL` can override the link.
  */
 export function DownloadApkButton({
   className = 'btn btn-outline btn-sm',

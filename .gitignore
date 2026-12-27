@@ -64,6 +64,8 @@ service-account*.json
 
 # Release APKs are build artefacts; keep the 57 MB binaries out of history.
 /apk/*.apk
+/fundmf-release.apk
+/build/app/outputs/
 
 # Local secrets and environment files
 .env

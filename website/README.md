@@ -36,12 +36,19 @@ the same data into native-app patterns and surfaces the APK download.
 
 ```bash
 npm install
-npm run copy-apk      # optional: copies ../build/app/outputs/flutter-apk/app-release.apk
 npm run dev           # http://localhost:5173
 ```
 
-`copy-apk` and `public/fundmf-release.apk` are gitignored — the APK is a build
-artefact. To serve it from elsewhere, set `VITE_APK_URL` (see `.env.example`).
+The APK buttons point at GitHub Releases by default:
+`https://github.com/harshit2k9/fundmf/releases/latest/download/fundmf-release.apk`.
+The `Build Android APK` workflow publishes (or updates) the `latest` release
+with `fundmf-release.apk` on every push to `main`. Tagged `v*` builds also
+publish a versioned release with the same asset name.
+
+To serve the APK from the site itself instead, run
+`npm run copy-apk` (copies `../build/app/outputs/flutter-apk/app-release.apk`
+to `public/fundmf-release.apk`) and set `VITE_APK_URL=/fundmf-release.apk`.
+The copied file is gitignored.
 
 ## Build and deploy
 
@@ -50,9 +57,9 @@ npm run build         # type-checks, then emits dist/
 npm run deploy        # builds and runs firebase deploy --only hosting
 ```
 
-`firebase.json` serves `dist/` with an SPA rewrite and the APK with the correct
-`application/vnd.android.package-archive` content type. First deploy needs
-`firebase login` and the `fundmf-mf` project selected.
+`firebase.json` serves `dist/` with an SPA rewrite, plus the correct
+`application/vnd.android.package-archive` headers if a local APK is copied in.
+First deploy needs `firebase login` and the `fundmf-mf` project selected.
 
 ### Firebase console checklist
 

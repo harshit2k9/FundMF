@@ -31,9 +31,14 @@ export const API_BASE_URL = (
 
 export const SYNC_PATH = '/api/cams/sync';
 
-/** Applied from .env — lets you host the APK anywhere. */
+/**
+ * Android APK download. Defaults to the APK asset on the GitHub Releases
+ * "latest" release, which CI refreshes on every push to main. Set
+ * `VITE_APK_URL` to override the link.
+ */
 export const APK_URL: string =
-  import.meta.env.VITE_APK_URL ?? '/fundmf-release.apk';
+  import.meta.env.VITE_APK_URL ??
+  'https://github.com/harshit2k9/fundmf/releases/latest/download/fundmf-release.apk';
 
 export const APK_SIZE_LABEL = '57 MB';
 
