@@ -1,7 +1,7 @@
-# Fundmf
+# FundMF — Mutual Fund Portfolio Tracker
 
 A Flutter + Firebase portfolio tracker for admin-provisioned mutual fund investors.
-Fundmf reads CAMS consolidated statements from Gmail, parses every transaction, and
+FundMF reads CAMS consolidated statements from Gmail, parses every transaction, and
 values the portfolio against live AMFI NAVs.
 
 Authentication and data stay in **Firebase** (Auth + Firestore). The statement
