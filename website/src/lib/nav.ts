@@ -10,11 +10,21 @@ import type { NavQuote, SchemeDetails } from './types';
  *
  * The clients never call AMFI or mfapi directly, so both the app and the
  * website get the same scheme code, name, NAV and details.
+ *
+ * When the backend is asleep or unreachable, the last synced NAV and scheme
+ * details are kept: first the in-memory cache, then the copy saved in
+ * localStorage while the backend was live. The next successful refresh replaces
+ * the saved copy.
  */
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const DETAILS_TTL_MS = 30 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 20_000;
 const RESOLVE_CHUNK = 100;
+/** After a backend failure, use the saved NAVs before retrying. */
+const BACKEND_COOLDOWN_MS = 30_000;
+const QUOTES_STORAGE_KEY = 'fundmf.nav.quotes.v1';
+const DETAILS_STORAGE_PREFIX = 'fundmf.scheme.details.v1.';
+const MAX_STORED_QUOTES = 800;
 
 interface ResolvedItem {
   index?: number;
@@ -38,12 +48,21 @@ interface CachedQuote {
 
 const resolveCache = new Map<string, CachedQuote>();
 const detailsCache = new Map<number, { details: SchemeDetails; fetchedAt: number }>();
+let backendDownUntil = 0;
 
 const itemKey = (code: number, name: string): string =>
   `${Math.max(0, Math.floor(Number(code) || 0))}|${name.trim().toLowerCase()}`;
 
 const toNullableString = (value: unknown): string =>
   typeof value === 'string' ? value : '';
+
+const localStore = (): Storage | null => {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+};
 
 const toQuote = (item: ResolvedItem): NavQuote | null => {
   const schemeCode = Number(item.schemeCode);
@@ -74,6 +93,57 @@ const toQuote = (item: ResolvedItem): NavQuote | null => {
   };
 };
 
+const storedFromQuote = (quote: NavQuote): ResolvedItem => ({
+  schemeCode: quote.schemeCode,
+  schemeName: quote.schemeName,
+  fundHouse: quote.fundHouse,
+  category: quote.category,
+  schemeType: quote.schemeType,
+  plan: quote.plan,
+  option: quote.option,
+  isinGrowth: quote.isinGrowth,
+  isinReinvest: quote.isinReinvest,
+  nav: quote.nav,
+  date: quote.date.toISOString(),
+});
+
+function readStoredQuotes(): Record<string, ResolvedItem> {
+  const store = localStore();
+  if (!store) return {};
+  try {
+    const raw = store.getItem(QUOTES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, ResolvedItem>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberQuotes(fresh: Array<{ key: string; quote: NavQuote }>): void {
+  const store = localStore();
+  if (!store || fresh.length === 0) return;
+  try {
+    const entries = readStoredQuotes();
+    for (const { key, quote } of fresh) {
+      // Re-insert so pruning drops the oldest keys first.
+      delete entries[key];
+      entries[key] = storedFromQuote(quote);
+    }
+    const keys = Object.keys(entries);
+    if (keys.length > MAX_STORED_QUOTES) {
+      for (const key of keys.slice(0, keys.length - MAX_STORED_QUOTES)) {
+        delete entries[key];
+      }
+    }
+    store.setItem(QUOTES_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Local storage full or blocked: the in-memory cache still works.
+  }
+}
+
 async function readError(response: Response, fallback: string): Promise<string> {
   try {
     const body = (await response.json()) as { message?: unknown };
@@ -87,13 +157,25 @@ async function readError(response: Response, fallback: string): Promise<string> 
 async function resolveChunk(
   chunk: Array<{ code: number; name: string }>,
 ): Promise<Array<NavQuote | null>> {
-  const response = await fetch(`${API_BASE_URL}/api/schemes/resolve`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ holdings: chunk }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  if (Date.now() < backendDownUntil) {
+    throw new Error('The NAV service is temporarily unreachable.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/schemes/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ holdings: chunk }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    backendDownUntil = Date.now() + BACKEND_COOLDOWN_MS;
+    throw error;
+  }
   if (!response.ok) {
+    if (response.status >= 500 || response.status === 429) {
+      backendDownUntil = Date.now() + BACKEND_COOLDOWN_MS;
+    }
     throw new Error(
       await readError(response, `Could not reach the NAV service (HTTP ${response.status}).`),
     );
@@ -113,8 +195,9 @@ async function resolveChunk(
 
 /**
  * Resolves each holding to its AMFI scheme and latest NAV. The result keeps
- * the input order; unresolved or unreachable items are null so the portfolio
- * still renders with the average-cost estimate.
+ * the input order; unresolved or unreachable items fall back to the last synced
+ * NAV saved on this device, then to null so the portfolio still renders with
+ * the average-cost estimate.
  */
 export async function resolveHoldings(
   holdings: Array<{ code: number; name: string }>,
@@ -141,6 +224,7 @@ export async function resolveHoldings(
     if (!unique.has(item.key)) unique.set(item.key, { code: item.code, name: item.name });
   }
   const entries = [...unique.entries()];
+  const fresh: Array<{ key: string; quote: NavQuote }> = [];
 
   for (let start = 0; start < entries.length; start += RESOLVE_CHUNK) {
     const chunkEntries = entries.slice(start, start + RESOLVE_CHUNK);
@@ -148,19 +232,39 @@ export async function resolveHoldings(
     try {
       quotes = await resolveChunk(chunkEntries.map(([, value]) => value));
     } catch {
-      // Keep the previous estimate; the next refresh retries.
+      // Keep the previous cached quote; the next refresh retries.
       continue;
     }
     chunkEntries.forEach(([key], position) => {
       const quote = quotes[position] ?? null;
-      if (quote) resolveCache.set(key, { quote, fetchedAt: Date.now() });
-      else resolveCache.delete(key);
+      if (quote) {
+        resolveCache.set(key, { quote, fetchedAt: Date.now() });
+        fresh.push({ key, quote });
+      }
+      // No quote (unmatched or failed) keeps the previous cached quote.
     });
   }
+  rememberQuotes(fresh);
 
   for (const item of pending) {
     const cached = resolveCache.get(item.key);
-    if (cached) result[item.index] = cached.quote;
+    if (cached?.quote) result[item.index] = cached.quote;
+  }
+
+  // Backend asleep or unreachable: keep the last synced NAV saved in
+  // localStorage while the backend was live. fetchedAt 0 makes the next call
+  // ask the backend again as soon as it is back.
+  const missing = pending.filter((item) => !result[item.index]);
+  if (missing.length > 0) {
+    const stored = readStoredQuotes();
+    for (const item of missing) {
+      const entry = stored[item.key];
+      const quote = entry ? toQuote(entry) : null;
+      if (quote) {
+        result[item.index] = quote;
+        resolveCache.set(item.key, { quote, fetchedAt: 0 });
+      }
+    }
   }
   return result;
 }
@@ -173,6 +277,30 @@ export async function fetchSchemeDetails(code: number): Promise<SchemeDetails> {
   const cached = detailsCache.get(code);
   if (cached && Date.now() - cached.fetchedAt < DETAILS_TTL_MS) return cached.details;
 
+  const savedDetails = (): SchemeDetails | null => {
+    const memory = detailsCache.get(code);
+    if (memory) return memory.details;
+    const store = localStore();
+    if (!store) return null;
+    try {
+      const raw = store.getItem(DETAILS_STORAGE_PREFIX + code);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { scheme?: SchemeDetails };
+      if (parsed?.scheme && typeof parsed.scheme === 'object') {
+        detailsCache.set(code, { details: parsed.scheme, fetchedAt: 0 });
+        return parsed.scheme;
+      }
+    } catch {
+      // Unreadable local storage: treat as no saved details.
+    }
+    return null;
+  };
+
+  if (Date.now() < backendDownUntil) {
+    const stored = savedDetails();
+    if (stored) return stored;
+  }
+
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/api/schemes/${code}`, {
@@ -180,10 +308,18 @@ export async function fetchSchemeDetails(code: number): Promise<SchemeDetails> {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
+    backendDownUntil = Date.now() + BACKEND_COOLDOWN_MS;
+    const stored = savedDetails();
+    if (stored) return stored;
     throw new Error('Could not reach the Fundmf NAV service. Check your connection and try again.');
   }
 
   if (!response.ok) {
+    if (response.status >= 500 || response.status === 429) {
+      backendDownUntil = Date.now() + BACKEND_COOLDOWN_MS;
+    }
+    const stored = savedDetails();
+    if (stored) return stored;
     throw new Error(
       await readError(response, `Could not load scheme details (HTTP ${response.status}).`),
     );
@@ -191,8 +327,21 @@ export async function fetchSchemeDetails(code: number): Promise<SchemeDetails> {
 
   const body = (await response.json()) as { scheme?: SchemeDetails };
   if (!body.scheme || typeof body.scheme !== 'object') {
+    const stored = savedDetails();
+    if (stored) return stored;
     throw new Error('The NAV service returned an unexpected response.');
   }
   detailsCache.set(code, { details: body.scheme, fetchedAt: Date.now() });
+  const store = localStore();
+  if (store) {
+    try {
+      store.setItem(
+        DETAILS_STORAGE_PREFIX + code,
+        JSON.stringify({ scheme: body.scheme }),
+      );
+    } catch {
+      // Local storage full or blocked: the memory cache still works.
+    }
+  }
   return body.scheme;
 }

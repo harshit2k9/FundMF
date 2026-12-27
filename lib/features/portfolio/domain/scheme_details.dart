@@ -8,6 +8,11 @@ class NavPoint {
         nav: _asDouble(json['nav']),
       );
 
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'date': date.toIso8601String(),
+        'nav': nav,
+      };
+
   final DateTime date;
   final double nav;
 }
@@ -27,6 +32,13 @@ class SchemeReturns {
         fiveYear: _asNullableDouble(json['fiveYear']),
         sinceInception: _asNullableDouble(json['sinceInception']),
       );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'oneYear': oneYear,
+        'threeYear': threeYear,
+        'fiveYear': fiveYear,
+        'sinceInception': sinceInception,
+      };
 
   final double? oneYear;
   final double? threeYear;
@@ -101,6 +113,24 @@ class SchemeDetails {
   final String source;
 
   String get isin => isinGrowth.isNotEmpty ? isinGrowth : isinReinvest;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'schemeCode': schemeCode,
+        'schemeName': schemeName,
+        'baseName': baseName,
+        'fundHouse': fundHouse,
+        'category': category,
+        'schemeType': schemeType,
+        'plan': plan,
+        'option': option,
+        'isinGrowth': isinGrowth,
+        'isinReinvest': isinReinvest,
+        'nav': nav,
+        'date': navDate?.toIso8601String() ?? '',
+        'history': history.map((point) => point.toJson()).toList(growable: false),
+        'returns': returns.toJson(),
+        'source': source,
+      };
 }
 
 int _asInt(dynamic value) {
