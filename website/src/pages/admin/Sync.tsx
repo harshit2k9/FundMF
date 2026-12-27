@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Shell, adminNav } from '../../components/Shell';
 import { StatusBadge } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { triggerManualSync } from '../../lib/data';
-import { fmtDuration } from '../../lib/format';
-import type { SyncResult } from '../../lib/types';
+import { triggerManualSync, watchSyncLogs } from '../../lib/data';
+import { fmtDateTime, fmtDuration } from '../../lib/format';
+import type { SyncLogEntry, SyncResult } from '../../lib/types';
 
 const STEPS = [
   {
@@ -26,11 +26,30 @@ const STEPS = [
   },
 ];
 
+const GMAIL_QUERY = [
+  'CAMS: from:donotreply@camsonline.com has:attachment (filename:zip OR filename:csv) is:unread',
+  'KFintech: from:distributorcare@kfintech.com is:unread',
+].join('\n');
+
 export default function AdminSyncPage() {
   const { user } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SyncResult | null>(null);
   const [running, setRunning] = useState(false);
+  const [logs, setLogs] = useState<SyncLogEntry[]>([]);
+  const [logsError, setLogsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = watchSyncLogs(
+      (next) => {
+        setLogs(next);
+        setLogsError(null);
+      },
+      (caught) => setLogsError(caught.message || 'Could not load the sync history.'),
+      25,
+    );
+    return unsubscribe;
+  }, []);
 
   async function runSync() {
     if (!user) return;
@@ -55,7 +74,7 @@ export default function AdminSyncPage() {
     >
       <div className="stack" style={{ gap: 16 }}>
         <section className="card">
-          <div className="row-between" style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          <div className="row-between" style={{ flexWrap: 'wrap', alignItems: 'flex-start', gap: 16 }}>
             <div style={{ maxWidth: 560 }}>
               <span className="eyebrow">Manual run</span>
               <h2 className="serif" style={{ fontSize: 26, marginTop: 10, lineHeight: 1.2 }}>
@@ -63,8 +82,9 @@ export default function AdminSyncPage() {
               </h2>
               <p className="small muted" style={{ marginTop: 8, lineHeight: 1.65 }}>
                 Runs the same pipeline as the daily 9:00 AM IST schedule. Scans
-                unread statement emails, maps folios and writes new transactions
-                to Firestore. Runs are rate-limited to ten per minute.
+                unread CAMS and KFintech statement emails, maps folios and writes
+                new transactions to Firestore. Runs are rate-limited to ten per
+                minute.
               </p>
             </div>
             <button
@@ -78,13 +98,18 @@ export default function AdminSyncPage() {
             </button>
           </div>
 
-          <div className="l-steps" style={{ marginTop: 24 }}>
+          <div className="query-wrap">
+            <div className="metric-label">Gmail query</div>
+            <pre className="query-block">{GMAIL_QUERY}</pre>
+          </div>
+
+          <div className="l-steps" style={{ marginTop: 20 }}>
             {STEPS.map((step, index) => (
-              <div className="l-step" key={step.title} style={{ padding: 18 }}>
+              <div className="l-step" key={step.title} style={{ padding: 16 }}>
                 <div className="l-feature-no" style={{ fontFamily: 'var(--serif)' }}>
                   0{index + 1}
                 </div>
-                <h3 className="serif" style={{ fontSize: 17, marginTop: 6 }}>
+                <h3 className="serif" style={{ fontSize: 16, marginTop: 6 }}>
                   {step.title}
                 </h3>
                 <p className="small muted" style={{ marginTop: 6, lineHeight: 1.6 }}>
@@ -101,28 +126,65 @@ export default function AdminSyncPage() {
           <section className="card">
             <div className="card-head">
               <span className="section-title">Latest run</span>
-              <StatusBadge status={result.status} />
+              <div className="row" style={{ gap: 8 }}>
+                {result.source ? (
+                  <span className="chip">{result.source.toUpperCase()}</span>
+                ) : null}
+                <span className="chip">{result.trigger || 'manual'}</span>
+                <StatusBadge status={result.status} />
+              </div>
             </div>
-            <div className="metrics" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-              <div className="metric">
+            <div
+              className="metrics"
+              style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}
+            >
+              <div className="metric" style={{ padding: '12px 14px' }}>
                 <span className="metric-label">Emails</span>
-                <span className="metric-value">{result.messagesScanned}</span>
+                <span className="metric-value" style={{ fontSize: 20 }}>
+                  {result.messagesScanned}
+                </span>
               </div>
-              <div className="metric">
+              <div className="metric" style={{ padding: '12px 14px' }}>
+                <span className="metric-label">Attachments</span>
+                <span className="metric-value" style={{ fontSize: 20 }}>
+                  {result.attachmentsParsed}
+                </span>
+              </div>
+              <div className="metric" style={{ padding: '12px 14px' }}>
                 <span className="metric-label">Folios mapped</span>
-                <span className="metric-value">{result.foliosMapped}</span>
+                <span className="metric-value" style={{ fontSize: 20 }}>
+                  {result.foliosMapped}
+                </span>
               </div>
-              <div className="metric">
+              <div className="metric" style={{ padding: '12px 14px' }}>
+                <span className="metric-label">Unmapped rows</span>
+                <span className="metric-value" style={{ fontSize: 20 }}>
+                  {result.unmappedRows}
+                </span>
+              </div>
+              <div className="metric" style={{ padding: '12px 14px' }}>
                 <span className="metric-label">New rows</span>
-                <span className="metric-value">{result.transactionsCreated}</span>
+                <span className="metric-value gain" style={{ fontSize: 20 }}>
+                  {result.transactionsCreated}
+                </span>
               </div>
-              <div className="metric">
+              <div className="metric" style={{ padding: '12px 14px' }}>
                 <span className="metric-label">Duplicates</span>
-                <span className="metric-value">{result.duplicatesSkipped}</span>
+                <span className="metric-value" style={{ fontSize: 20 }}>
+                  {result.duplicatesSkipped}
+                </span>
               </div>
-              <div className="metric">
+              <div className="metric" style={{ padding: '12px 14px' }}>
                 <span className="metric-label">Duration</span>
-                <span className="metric-value">{fmtDuration(result.durationMs)}</span>
+                <span className="metric-value" style={{ fontSize: 20 }}>
+                  {fmtDuration(result.durationMs)}
+                </span>
+              </div>
+              <div className="metric" style={{ padding: '12px 14px' }}>
+                <span className="metric-label">Errors</span>
+                <span className={`metric-value ${result.errors.length > 0 ? 'loss' : ''}`} style={{ fontSize: 20 }}>
+                  {result.errors.length}
+                </span>
               </div>
             </div>
             {result.errors.length > 0 ? (
@@ -136,6 +198,83 @@ export default function AdminSyncPage() {
             ) : null}
           </section>
         ) : null}
+
+        <section className="card">
+          <div className="card-head">
+            <span className="section-title">Run history</span>
+            <span className="tiny muted">Latest {logs.length} sync log entries</span>
+          </div>
+          {logsError ? <div className="alert alert-error">{logsError}</div> : null}
+          {logs.length === 0 && !logsError ? (
+            <div className="empty">
+              <div className="empty-title">No sync runs recorded yet</div>
+              <div className="small">
+                Run a manual sync above, or wait for the 9:00 AM IST schedule.
+              </div>
+            </div>
+          ) : null}
+          {logs.length > 0 ? (
+            <div className="sync-log-list">
+              {logs.map((log) => (
+                <article className="sync-log" key={log.id}>
+                  <div className="sync-log-head">
+                    <StatusBadge status={log.status} />
+                    <span className="chip">{log.trigger || 'scheduled'}</span>
+                    {log.source ? (
+                      <span className="chip chip-terra">{log.source.toUpperCase()}</span>
+                    ) : null}
+                    <span className="tiny muted" style={{ marginLeft: 'auto' }}>
+                      {fmtDateTime(log.startedAt ?? null)}
+                    </span>
+                  </div>
+                  <div className="sync-log-counts">
+                    <span>
+                      Emails <strong>{log.messagesScanned}</strong>
+                    </span>
+                    {log.attachmentsParsed > 0 ? (
+                      <span>
+                        Attachments <strong>{log.attachmentsParsed}</strong>
+                      </span>
+                    ) : null}
+                    <span>
+                      Folios <strong>{log.foliosMapped}</strong>
+                    </span>
+                    <span>
+                      Unmapped <strong>{log.unmappedRows}</strong>
+                    </span>
+                    <span>
+                      New rows <strong className="gain">{log.transactionsCreated}</strong>
+                    </span>
+                    <span>
+                      Duplicates <strong>{log.duplicatesSkipped}</strong>
+                    </span>
+                    <span>
+                      Duration <strong>{fmtDuration(log.durationMs)}</strong>
+                    </span>
+                    {log.actor ? (
+                      <span>
+                        By <strong>{log.actor}</strong>
+                      </span>
+                    ) : null}
+                  </div>
+                  {log.errorMessage ? (
+                    <div className="sync-log-error">{log.errorMessage}</div>
+                  ) : null}
+                  {log.errors.length > 0 ? (
+                    <div className="sync-log-error">
+                      {log.errors.slice(0, 3).map((entry) => (
+                        <div key={entry}>{entry}</div>
+                      ))}
+                      {log.errors.length > 3 ? (
+                        <div>+{log.errors.length - 3} more error(s)</div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </section>
       </div>
     </Shell>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 
 import { Shell, investorNav } from '../components/Shell';
 import { EmptyState, Loading, Modal } from '../components/ui';
@@ -12,7 +12,15 @@ import {
   fmtNav,
   fmtUnits,
 } from '../lib/format';
+import {
+  downloadTransactionLedgerCsv,
+  downloadTransactionLedgerPdf,
+  isoDate,
+  kindLabel,
+} from '../lib/reports';
 import type { FundTransaction, TransactionKind } from '../lib/types';
+
+type Group = 'all' | 'in' | 'out';
 
 const KINDS: Array<TransactionKind | 'All'> = [
   'All',
@@ -27,10 +35,25 @@ const KINDS: Array<TransactionKind | 'All'> = [
 const isInflow = (kind: TransactionKind): boolean =>
   kind === 'Purchase' || kind === 'SIP' || kind === 'Switch-In';
 
-const csvCell = (value: string | number): string => {
-  const text = String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-};
+const isOutflow = (kind: TransactionKind): boolean =>
+  kind === 'Redemption' || kind === 'Switch-Out';
+
+const monthLabel = new Intl.DateTimeFormat('en-IN', {
+  month: 'long',
+  year: 'numeric',
+});
+const monthShort = new Intl.DateTimeFormat('en-IN', {
+  month: 'short',
+  year: 'numeric',
+});
+
+interface MonthGroup {
+  key: string;
+  label: string;
+  rows: FundTransaction[];
+  invested: number;
+  redeemed: number;
+}
 
 export default function TransactionsPage() {
   const { profile } = useAuth();
@@ -41,7 +64,10 @@ export default function TransactionsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [group, setGroup] = useState<Group>('all');
   const [kind, setKind] = useState<TransactionKind | 'All'>('All');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [selected, setSelected] = useState<FundTransaction | null>(null);
 
   useEffect(() => {
@@ -54,7 +80,12 @@ export default function TransactionsPage() {
     const unsubscribe = watchTransactionsForPan(
       pan,
       (rows) => {
-        setTransactions(rows);
+        setTransactions(
+          [...rows].sort(
+            (a, b) =>
+              b.transactionDate.getTime() - a.transactionDate.getTime(),
+          ),
+        );
         setLoading(false);
       },
       (caught) => {
@@ -68,60 +99,64 @@ export default function TransactionsPage() {
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return transactions.filter((transaction) => {
+      if (group === 'in' && !isInflow(transaction.kind)) return false;
+      if (group === 'out' && !isOutflow(transaction.kind)) return false;
       if (kind !== 'All' && transaction.kind !== kind) return false;
+      const day = isoDate(transaction.transactionDate);
+      if (fromDate && day < fromDate) return false;
+      if (toDate && day > toDate) return false;
       if (!needle) return true;
       return (
         transaction.schemeName.toLowerCase().includes(needle) ||
         transaction.folioNumber.toLowerCase().includes(needle) ||
-        transaction.rawType.toLowerCase().includes(needle)
+        transaction.rawType.toLowerCase().includes(needle) ||
+        transaction.kind.toLowerCase().includes(needle) ||
+        kindLabel(transaction.kind).toLowerCase().includes(needle) ||
+        transaction.transactionId.toLowerCase().includes(needle)
       );
     });
-  }, [transactions, search, kind]);
+  }, [transactions, search, group, kind, fromDate, toDate]);
 
   const totals = useMemo(() => {
-    let invested = 0;
-    let redeemed = 0;
+    let purchases = 0;
+    let redemptions = 0;
     for (const transaction of filtered) {
-      if (isInflow(transaction.kind)) invested += Math.abs(transaction.amount);
-      else if (transaction.kind === 'Redemption' || transaction.kind === 'Switch-Out') {
-        redeemed += Math.abs(transaction.amount);
+      if (isInflow(transaction.kind)) purchases += Math.abs(transaction.amount);
+      else if (isOutflow(transaction.kind)) {
+        redemptions += Math.abs(transaction.amount);
       }
     }
-    return { invested, redeemed };
+    return {
+      entries: filtered.length,
+      purchases,
+      redemptions,
+      net: purchases - redemptions,
+    };
   }, [filtered]);
 
-  function exportCsv() {
-    const header = [
-      'Date',
-      'Scheme',
-      'Folio',
-      'Type',
-      'Amount',
-      'Units',
-      'NAV',
-      'PAN',
-      'Transaction ID',
-    ];
-    const rows = filtered.map((transaction) => [
-      fmtDate(transaction.transactionDate),
-      transaction.schemeName,
-      transaction.folioNumber,
-      transaction.rawType || transaction.kind,
-      transaction.amount.toFixed(2),
-      transaction.units.toFixed(3),
-      transaction.purchaseNav.toFixed(4),
-      transaction.pan,
-      transaction.transactionId,
-    ]);
-    const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\n');
-    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `fundmf-transactions-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
+  const groups = useMemo(() => {
+    const map = new Map<string, MonthGroup>();
+    for (const transaction of filtered) {
+      const date = transaction.transactionDate;
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      const entry =
+        map.get(key) ??
+        ({
+          key,
+          label: monthLabel.format(date),
+          rows: [],
+          invested: 0,
+          redeemed: 0,
+        } satisfies MonthGroup);
+      entry.rows.push(transaction);
+      if (isInflow(transaction.kind)) entry.invested += Math.abs(transaction.amount);
+      else if (isOutflow(transaction.kind)) entry.redeemed += Math.abs(transaction.amount);
+      map.set(key, entry);
+    }
+    return [...map.values()].sort((a, b) => b.key.localeCompare(a.key));
+  }, [filtered]);
+
+  const hasProfile = !!profile;
 
   return (
     <Shell
@@ -129,51 +164,92 @@ export default function TransactionsPage() {
       title="Transactions"
       subtitle={`${filtered.length} of ${transactions.length} statement rows`}
       actions={
-        <button
-          type="button"
-          className="btn btn-outline btn-sm"
-          onClick={exportCsv}
-          disabled={filtered.length === 0}
-        >
-          ↓ Export CSV
-        </button>
+        <>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => {
+              if (profile) downloadTransactionLedgerPdf(filtered, profile);
+            }}
+            disabled={!hasProfile || filtered.length === 0}
+          >
+            ↓ PDF
+          </button>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => {
+              if (profile) downloadTransactionLedgerCsv(filtered, profile);
+            }}
+            disabled={!hasProfile || filtered.length === 0}
+          >
+            ↓ CSV
+          </button>
+        </>
       }
     >
       <div className="stack" style={{ gap: 16 }}>
         <div className="metrics">
           <div className="metric">
-            <span className="metric-label">Money in</span>
-            <span className="metric-value gain">{fmtCurrency(totals.invested)}</span>
-            <span className="metric-hint">Purchases, SIPs and switch-ins</span>
-          </div>
-          <div className="metric">
-            <span className="metric-label">Money out</span>
-            <span className="metric-value loss">{fmtCurrency(totals.redeemed)}</span>
-            <span className="metric-hint">Redemptions and switch-outs</span>
-          </div>
-          <div className="metric">
-            <span className="metric-label">Rows shown</span>
-            <span className="metric-value">{filtered.length}</span>
+            <span className="metric-label">Entries</span>
+            <span className="metric-value">{totals.entries}</span>
             <span className="metric-hint">of {transactions.length} total</span>
           </div>
           <div className="metric">
-            <span className="metric-label">Statement rows</span>
-            <span className="metric-value">{transactions.length}</span>
-            <span className="metric-hint">CAMS and KFintech</span>
+            <span className="metric-label">Purchases</span>
+            <span className="metric-value gain">{fmtCurrency(totals.purchases)}</span>
+            <span className="metric-hint">Purchases, SIPs and switch-ins</span>
+          </div>
+          <div className="metric">
+            <span className="metric-label">Redemptions</span>
+            <span className="metric-value loss">{fmtCurrency(totals.redemptions)}</span>
+            <span className="metric-hint">Redemptions and switch-outs</span>
+          </div>
+          <div className="metric">
+            <span className="metric-label">Net</span>
+            <span className={`metric-value ${changeClass(totals.net)}`}>
+              {changeClass(totals.net) === 'gain' ? '+' : totals.net < 0 ? '−' : ''}
+              {fmtCurrency(Math.abs(totals.net))}
+            </span>
+            <span className="metric-hint">Purchases minus redemptions</span>
           </div>
         </div>
 
         <div className="toolbar">
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`seg-btn${group === 'all' ? ' on' : ''}`}
+              onClick={() => setGroup('all')}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              className={`seg-btn${group === 'in' ? ' on' : ''}`}
+              onClick={() => setGroup('in')}
+            >
+              Purchases &amp; SIP
+            </button>
+            <button
+              type="button"
+              className={`seg-btn${group === 'out' ? ' on' : ''}`}
+              onClick={() => setGroup('out')}
+            >
+              Redemptions
+            </button>
+          </div>
           <input
             className="input grow"
-            style={{ minWidth: 180, flex: '2 1 240px' }}
-            placeholder="Search scheme, folio or type…"
+            style={{ minWidth: 180, flex: '2 1 220px' }}
+            placeholder="Search scheme, folio, type or transaction ID…"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
+            aria-label="Search transactions"
           />
           <select
             className="select"
-            style={{ maxWidth: 210, flex: '1 1 160px' }}
+            style={{ maxWidth: 170, flex: '1 1 140px' }}
             value={kind}
             onChange={(event) => setKind(event.target.value as TransactionKind | 'All')}
             aria-label="Transaction type"
@@ -184,6 +260,40 @@ export default function TransactionsPage() {
               </option>
             ))}
           </select>
+          <div className="date-range">
+            <label>
+              <span>From</span>
+              <input
+                className="input"
+                type="date"
+                value={fromDate}
+                max={toDate || undefined}
+                onChange={(event) => setFromDate(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>To</span>
+              <input
+                className="input"
+                type="date"
+                value={toDate}
+                min={fromDate || undefined}
+                onChange={(event) => setToDate(event.target.value)}
+              />
+            </label>
+            {fromDate || toDate ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setFromDate('');
+                  setToDate('');
+                }}
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {loading ? <Loading label="Loading statements…" /> : null}
@@ -199,29 +309,52 @@ export default function TransactionsPage() {
         ) : null}
 
         {!loading && filtered.length > 0 && isMobile ? (
-          <div className="tx-list">
-            {filtered.map((transaction) => (
-              <button
-                key={transaction.id}
-                type="button"
-                className="tx-item"
-                onClick={() => setSelected(transaction)}
-              >
-                <span className={`tx-icon ${isInflow(transaction.kind) ? 'in' : 'out'}`}>
-                  {isInflow(transaction.kind) ? '↓' : '↑'}
-                </span>
-                <span className="grow" style={{ minWidth: 0 }}>
-                  <span className="tx-title">{transaction.schemeName}</span>
-                  <span className="tx-sub">
-                    {fmtDate(transaction.transactionDate)} · {transaction.kind} ·{' '}
-                    {fmtUnits(transaction.units)} u
+          <div className="stack" style={{ gap: 10 }}>
+            {groups.map((month) => (
+              <div key={month.key}>
+                <div className="month-head">
+                  <span>{monthShort.format(month.rows[0].transactionDate)}</span>
+                  <span className="tiny muted">
+                    {month.rows.length} entr{month.rows.length === 1 ? 'y' : 'ies'} ·{' '}
+                    <span className="gain">{fmtCurrency(month.invested)}</span>
+                    {month.redeemed > 0 ? (
+                      <>
+                        {' '}
+                        · <span className="loss">{fmtCurrency(month.redeemed)}</span>
+                      </>
+                    ) : null}
                   </span>
-                </span>
-                <span className={`tx-amount ${isInflow(transaction.kind) ? 'gain' : 'loss'}`}>
-                  {isInflow(transaction.kind) ? '+' : '−'}
-                  {fmtCurrency(transaction.amount)}
-                </span>
-              </button>
+                </div>
+                <div className="tx-list">
+                  {month.rows.map((transaction) => (
+                    <button
+                      key={transaction.id}
+                      type="button"
+                      className="tx-item"
+                      onClick={() => setSelected(transaction)}
+                    >
+                      <span
+                        className={`tx-icon ${isInflow(transaction.kind) ? 'in' : 'out'}`}
+                      >
+                        {isInflow(transaction.kind) ? '↓' : '↑'}
+                      </span>
+                      <span className="grow" style={{ minWidth: 0 }}>
+                        <span className="tx-title">{transaction.schemeName}</span>
+                        <span className="tx-sub">
+                          {fmtDate(transaction.transactionDate)} ·{' '}
+                          {kindLabel(transaction.kind)} · {fmtUnits(transaction.units)} u
+                        </span>
+                      </span>
+                      <span
+                        className={`tx-amount ${isInflow(transaction.kind) ? 'gain' : 'loss'}`}
+                      >
+                        {isInflow(transaction.kind) ? '+' : '−'}
+                        {fmtCurrency(transaction.amount)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         ) : null}
@@ -242,38 +375,62 @@ export default function TransactionsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((transaction) => (
-                  <tr key={transaction.id}>
-                    <td className="nowrap">{fmtDate(transaction.transactionDate)}</td>
-                    <td style={{ maxWidth: 320 }}>
-                      <div style={{ fontWeight: 600 }}>{transaction.schemeName}</div>
-                    </td>
-                    <td className="muted small">{transaction.folioNumber || '—'}</td>
-                    <td>
-                      <span
-                        className={`badge ${isInflow(transaction.kind) ? 'success' : 'neutral'}`}
-                      >
-                        {transaction.kind}
-                      </span>
-                    </td>
-                    <td className={`num ${isInflow(transaction.kind) ? 'gain' : 'loss'}`}>
-                      <strong>
-                        {isInflow(transaction.kind) ? '+' : '−'}
-                        {fmtCurrency(transaction.amount)}
-                      </strong>
-                    </td>
-                    <td className="num">{fmtUnits(transaction.units)}</td>
-                    <td className="num">{fmtNav(transaction.purchaseNav)}</td>
-                    <td className="num">
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setSelected(transaction)}
-                      >
-                        View
-                      </button>
-                    </td>
-                  </tr>
+                {groups.map((month) => (
+                  <Fragment key={month.key}>
+                    <tr className="month-row">
+                      <td colSpan={8}>
+                        <div className="month-row-inner">
+                          <span>
+                            {month.label} · {month.rows.length} entr
+                            {month.rows.length === 1 ? 'y' : 'ies'}
+                          </span>
+                          <span className="tiny muted">
+                            In <span className="gain">{fmtCurrency(month.invested)}</span>
+                            {' · '}Out{' '}
+                            <span className="loss">{fmtCurrency(month.redeemed)}</span>
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                    {month.rows.map((transaction) => (
+                      <tr key={transaction.id}>
+                        <td className="nowrap">{fmtDate(transaction.transactionDate)}</td>
+                        <td style={{ maxWidth: 320 }}>
+                          <div style={{ fontWeight: 600 }}>{transaction.schemeName}</div>
+                          <div className="tiny faint">{transaction.transactionId}</div>
+                        </td>
+                        <td className="muted small">{transaction.folioNumber || '—'}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              isInflow(transaction.kind) ? 'success' : 'neutral'
+                            }`}
+                          >
+                            {kindLabel(transaction.kind)}
+                          </span>
+                        </td>
+                        <td
+                          className={`num ${isInflow(transaction.kind) ? 'gain' : 'loss'}`}
+                        >
+                          <strong>
+                            {isInflow(transaction.kind) ? '+' : '−'}
+                            {fmtCurrency(transaction.amount)}
+                          </strong>
+                        </td>
+                        <td className="num">{fmtUnits(transaction.units)}</td>
+                        <td className="num">{fmtNav(transaction.purchaseNav)}</td>
+                        <td className="num">
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setSelected(transaction)}
+                          >
+                            View
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -295,7 +452,7 @@ export default function TransactionsPage() {
           <div className="info-list" style={{ padding: '2px 14px' }}>
             <div className="info-row">
               <span>Type</span>
-              <strong>{selected.rawType || selected.kind}</strong>
+              <strong>{selected.rawType || kindLabel(selected.kind)}</strong>
             </div>
             <div className="info-row">
               <span>Date</span>

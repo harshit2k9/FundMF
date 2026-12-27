@@ -291,6 +291,8 @@ export function watchSyncLogs(
             id: entry.id,
             status: str(data.status),
             trigger: str(data.trigger),
+            source: str(data.source),
+            attachmentsParsed: num(data.attachmentsParsed),
             startedAt: toDate(data.startedAt),
             finishedAt: toDate(data.finishedAt),
             messagesScanned: num(data.messagesScanned),
@@ -406,5 +408,6 @@ export async function triggerManualSync(idToken: string): Promise<SyncResult> {
     trigger: str(map.trigger) || 'manual',
     foliosMapped: num(map.foliosMapped),
     unmappedRows: num(map.unmappedRows),
+    source: str(map.source),
   };
 }

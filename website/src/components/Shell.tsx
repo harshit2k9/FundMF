@@ -11,6 +11,8 @@ export interface NavItem {
   to: string;
   label: string;
   icon: string;
+  /** Match the path exactly (for section landing pages). */
+  end?: boolean;
 }
 
 /**
@@ -73,6 +75,7 @@ export function Shell({
             <NavLink
               key={item.to}
               to={item.to}
+              end={item.end}
               className={({ isActive }) => `m-tab${isActive ? ' active' : ''}`}
             >
               <span className="side-icon" aria-hidden="true">
@@ -99,7 +102,7 @@ export function Shell({
             <NavLink
               key={item.to}
               to={item.to}
-              end={item.to === '/dashboard'}
+              end={item.end}
               className={({ isActive }) => `side-link${isActive ? ' active' : ''}`}
             >
               <span className="side-icon" aria-hidden="true">
@@ -149,12 +152,15 @@ export function Shell({
 }
 
 export const investorNav: NavItem[] = [
-  { to: '/dashboard', label: 'Overview', icon: '◈' },
+  { to: '/dashboard', label: 'Overview', icon: '◈', end: true },
   { to: '/transactions', label: 'Transactions', icon: '≡' },
+  { to: '/reports', label: 'Reports', icon: '▤' },
   { to: '/profile', label: 'Profile', icon: '○' },
 ];
 
 export const adminNav: NavItem[] = [
-  { to: '/admin/clients', label: 'Clients', icon: '◈' },
+  { to: '/admin', label: 'Overview', icon: '◈', end: true },
+  { to: '/admin/clients', label: 'Clients', icon: '☰' },
   { to: '/admin/sync', label: 'Statement sync', icon: '⟳' },
+  { to: '/admin/reports', label: 'Reports', icon: '▤' },
 ];

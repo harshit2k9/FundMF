@@ -8,17 +8,20 @@ import LandingPage from './pages/Landing';
 import LoginPage from './pages/Login';
 import PendingPage from './pages/Pending';
 import ProfilePage from './pages/Profile';
+import ReportsPage from './pages/Reports';
 import SchemeDetailPage from './pages/SchemeDetail';
 import SignupPage from './pages/Signup';
 import TransactionsPage from './pages/Transactions';
 import AdminClientDetailPage from './pages/admin/ClientDetail';
 import AdminClientsPage from './pages/admin/Clients';
+import AdminOverviewPage from './pages/admin/Overview';
+import AdminReportsPage from './pages/admin/Reports';
 import AdminSyncPage from './pages/admin/Sync';
 
 /** Landing page for visitors, dashboard/admin for signed-in users. */
 function Home() {
   const { status } = useAuth();
-  if (status === 'admin') return <Navigate to="/admin/clients" replace />;
+  if (status === 'admin') return <Navigate to="/admin" replace />;
   if (status === 'active') return <Navigate to="/dashboard" replace />;
   if (status === 'pendingApproval' || status === 'unprovisioned') {
     return <Navigate to="/pending" replace />;
@@ -28,7 +31,7 @@ function Home() {
 
 function InvestorOnly({ children }: { children: ReactElement }) {
   const { status } = useAuth();
-  if (status === 'admin') return <Navigate to="/admin/clients" replace />;
+  if (status === 'admin') return <Navigate to="/admin" replace />;
   if (status === 'active') return children;
   if (status === 'pendingApproval' || status === 'unprovisioned') {
     return <Navigate to="/pending" replace />;
@@ -57,7 +60,7 @@ function SignedIn({ children }: { children: ReactElement }) {
 
 function PublicOnly({ children }: { children: ReactElement }) {
   const { status } = useAuth();
-  if (status === 'admin') return <Navigate to="/admin/clients" replace />;
+  if (status === 'admin') return <Navigate to="/admin" replace />;
   if (status === 'active') return <Navigate to="/dashboard" replace />;
   if (status === 'pendingApproval' || status === 'unprovisioned') {
     return <Navigate to="/pending" replace />;
@@ -124,6 +127,14 @@ export default function App() {
         }
       />
       <Route
+        path="/reports"
+        element={
+          <InvestorOnly>
+            <ReportsPage />
+          </InvestorOnly>
+        }
+      />
+      <Route
         path="/profile"
         element={
           <InvestorOnly>
@@ -140,6 +151,14 @@ export default function App() {
         }
       />
 
+      <Route
+        path="/admin"
+        element={
+          <AdminOnly>
+            <AdminOverviewPage />
+          </AdminOnly>
+        }
+      />
       <Route
         path="/admin/clients"
         element={
@@ -161,6 +180,14 @@ export default function App() {
         element={
           <AdminOnly>
             <AdminSyncPage />
+          </AdminOnly>
+        }
+      />
+      <Route
+        path="/admin/reports"
+        element={
+          <AdminOnly>
+            <AdminReportsPage />
           </AdminOnly>
         }
       />

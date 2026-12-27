@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { AllocationDonut } from '../components/Donut';
 import { Shell, investorNav } from '../components/Shell';
 import { EmptyState, Loading } from '../components/ui';
+import { computeAnalytics, emptyAnalytics } from '../lib/analytics';
 import { useAuth } from '../lib/auth';
 import { watchTransactionsForPan } from '../lib/data';
 import {
@@ -19,7 +20,21 @@ import {
   firstName as firstNameOf,
 } from '../lib/format';
 import { summaryForTransactions } from '../lib/portfolio';
+import { downloadPortfolioStatementPdf, kindLabel } from '../lib/reports';
 import type { FundTransaction, PortfolioSummary } from '../lib/types';
+
+type HoldingSort = 'value' | 'return' | 'name';
+
+const SORTS: Array<{ id: HoldingSort; label: string }> = [
+  { id: 'value', label: 'Value' },
+  { id: 'return', label: 'Return %' },
+  { id: 'name', label: 'Name' },
+];
+
+const monthShort = new Intl.DateTimeFormat('en-IN', { month: 'short' });
+
+const isInflow = (kind: FundTransaction['kind']): boolean =>
+  kind === 'Purchase' || kind === 'SIP' || kind === 'Switch-In';
 
 export default function DashboardPage() {
   const { profile } = useAuth();
@@ -29,6 +44,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [sortBy, setSortBy] = useState<HoldingSort>('value');
 
   useEffect(() => {
     if (!pan) {
@@ -80,35 +96,51 @@ export default function DashboardPage() {
   const firstName = firstNameOf(profile?.fullName ?? '');
   const today = new Date();
 
-  const monthlyFlow = useMemo(() => {
-    const map = new Map<string, { inflow: number; outflow: number }>();
-    for (const transaction of transactions) {
-      const key = transaction.transactionDate.toISOString().slice(0, 7);
-      const entry = map.get(key) ?? { inflow: 0, outflow: 0 };
-      const amount = Math.abs(transaction.amount);
-      if (
-        transaction.kind === 'Purchase' ||
-        transaction.kind === 'SIP' ||
-        transaction.kind === 'Switch-In'
-      ) {
-        entry.inflow += amount;
-      } else if (
-        transaction.kind === 'Redemption' ||
-        transaction.kind === 'Switch-Out'
-      ) {
-        entry.outflow += amount;
-      }
-      map.set(key, entry);
-    }
-    return [...map.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-12);
-  }, [transactions]);
+  const analytics = useMemo(
+    () =>
+      summary
+        ? computeAnalytics(transactions, summary, new Date())
+        : emptyAnalytics(),
+    [transactions, summary],
+  );
 
-  const maxFlow = monthlyFlow.reduce(
-    (max, [, value]) => Math.max(max, value.inflow, value.outflow),
+  const sortedHoldings = useMemo(() => {
+    if (!summary) return [];
+    const holdings = [...summary.holdings];
+    if (sortBy === 'value') {
+      holdings.sort((a, b) => b.currentValue - a.currentValue);
+    } else if (sortBy === 'return') {
+      holdings.sort((a, b) => b.pnlPercent - a.pnlPercent);
+    } else {
+      holdings.sort((a, b) => a.schemeName.localeCompare(b.schemeName));
+    }
+    return holdings;
+  }, [summary, sortBy]);
+
+  const largestPositions = useMemo(() => {
+    if (!summary) return [];
+    return [...summary.holdings]
+      .sort((a, b) => b.currentValue - a.currentValue)
+      .slice(0, 5);
+  }, [summary]);
+
+  const recent = useMemo(
+    () =>
+      [...transactions]
+        .sort(
+          (a, b) =>
+            b.transactionDate.getTime() - a.transactionDate.getTime(),
+        )
+        .slice(0, 5),
+    [transactions],
+  );
+
+  const maxFlow = analytics.monthly.reduce(
+    (max, flow) => Math.max(max, flow.invested, flow.redeemed),
     0,
   );
+
+  const topValue = largestPositions[0]?.currentValue ?? 0;
 
   return (
     <Shell
@@ -118,9 +150,20 @@ export default function DashboardPage() {
         profile?.fullName ? `${firstName} · ${fmtDate(today)}` : fmtDate(today)
       }
       actions={
-        <button type="button" className="btn btn-outline btn-sm" onClick={refresh}>
-          ⟳ Refresh
-        </button>
+        <>
+          {profile && summary && summary.holdings.length > 0 ? (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => downloadPortfolioStatementPdf(summary, profile)}
+            >
+              ↓ Statement
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-outline btn-sm" onClick={refresh}>
+            ⟳ Refresh
+          </button>
+        </>
       }
     >
       <div className="stack" style={{ gap: 18 }}>
@@ -137,7 +180,7 @@ export default function DashboardPage() {
 
         {!loading && !error && summary ? (
           <>
-            <SummaryHero summary={summary} />
+            <SummaryHero summary={summary} analyticsFolios={analytics.folioCount} />
 
             {summary.holdings.length === 0 ? (
               <div className="card">
@@ -162,18 +205,35 @@ export default function DashboardPage() {
                         : 'Live NAVs unavailable — showing average cost.'}
                       {summary.closedSchemes > 0
                         ? ` ${summary.closedSchemes} fully redeemed scheme(s) hidden.`
-                        : ''}
+                        : ''}{' '}
+                      Valued as of {fmtDate(summary.asOf)}.
                     </div>
                   </section>
 
                   <div className="stack" style={{ gap: 12 }}>
                     <div className="section-head" style={{ marginBottom: 0 }}>
                       <span className="section-title">Holdings</span>
-                      <Link className="link-arrow" to="/transactions">
-                        View transactions →
-                      </Link>
+                      <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+                        <div className="seg" role="group" aria-label="Sort holdings">
+                          {SORTS.map((option) => (
+                            <button
+                              key={option.id}
+                              type="button"
+                              className={sortBy === option.id ? 'on' : ''}
+                              aria-pressed={sortBy === option.id}
+                              onClick={() => setSortBy(option.id)}
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                        <Link className="link-arrow" to="/transactions">
+                          View transactions →
+                        </Link>
+                      </div>
                     </div>
-                    {summary.holdings.map((holding) => (
+
+                    {sortedHoldings.map((holding) => (
                       <article
                         className="holding"
                         key={`${holding.schemeCode}-${holding.schemeName}`}
@@ -277,40 +337,40 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                {monthlyFlow.length > 0 ? (
+                <div className="two-col even">
                   <section className="card">
                     <div className="card-head">
-                      <span className="section-title">Monthly flow</span>
-                      <span className="tiny muted">
-                        Last {monthlyFlow.length} months
-                      </span>
+                      <span className="section-title">Investment momentum</span>
+                      <span className="tiny muted">Last {analytics.monthly.length} months</span>
                     </div>
                     <div className="flow-chart">
-                      {monthlyFlow.map(([month, value]) => (
-                        <div className="flow-col" key={month}>
+                      {analytics.monthly.map((flow) => (
+                        <div className="flow-col" key={flow.key}>
                           <div className="flow-bars">
                             <div
                               className="flow-bar in"
                               style={{
                                 height:
                                   maxFlow > 0
-                                    ? `${(value.inflow / maxFlow) * 100}%`
+                                    ? `${(flow.invested / maxFlow) * 100}%`
                                     : '0%',
                               }}
-                              title={`In ${fmtCurrency(value.inflow)}`}
+                              title={`${monthShort.format(flow.month)} in ${fmtCurrency(flow.invested)}`}
                             />
                             <div
                               className="flow-bar out"
                               style={{
                                 height:
                                   maxFlow > 0
-                                    ? `${(value.outflow / maxFlow) * 100}%`
+                                    ? `${(flow.redeemed / maxFlow) * 100}%`
                                     : '0%',
                               }}
-                              title={`Out ${fmtCurrency(value.outflow)}`}
+                              title={`${monthShort.format(flow.month)} out ${fmtCurrency(flow.redeemed)}`}
                             />
                           </div>
-                          <div className="flow-label">{month.slice(5)}</div>
+                          <div className="flow-label">
+                            {monthShort.format(flow.month)}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -324,10 +384,164 @@ export default function DashboardPage() {
                         Money out
                       </span>
                     </div>
+
+                    <div className="stat-grid">
+                      <div>
+                        <span>SIP instalments</span>
+                        <strong>{analytics.sipCount}</strong>
+                      </div>
+                      <div>
+                        <span>Folios</span>
+                        <strong>{analytics.folioCount}</strong>
+                      </div>
+                      <div>
+                        <span>Avg monthly</span>
+                        <strong>{fmtCurrency(analytics.averageMonthlyInvestment)}</strong>
+                      </div>
+                      <div>
+                        <span>First investment</span>
+                        <strong>{fmtDate(analytics.firstInvestmentDate)}</strong>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="card">
+                    <div className="card-head">
+                      <span className="section-title">Portfolio pulse</span>
+                      <span className="tiny muted">
+                        {analytics.transactionCount} transactions
+                      </span>
+                    </div>
+
+                    <div className="pulse-grid">
+                      <PerformerCard
+                        label="Best performer"
+                        holding={analytics.bestHolding}
+                      />
+                      <PerformerCard
+                        label="Weakest performer"
+                        holding={analytics.weakestHolding}
+                      />
+                    </div>
+
+                    <div className="section-title" style={{ fontSize: 13, marginTop: 16, marginBottom: 6 }}>
+                      Largest positions
+                    </div>
+                    <div className="stack" style={{ gap: 4 }}>
+                      {largestPositions.map((holding) => (
+                        <div className="rank-row" key={`${holding.schemeCode}-${holding.schemeName}`}>
+                          <span className="grow" style={{ minWidth: 0 }}>
+                            <span className="rank-name">{holding.schemeName}</span>
+                            <span className="rank-track">
+                              <span
+                                style={{
+                                  width: `${
+                                    topValue > 0
+                                      ? Math.max(4, (holding.currentValue / topValue) * 100)
+                                      : 0
+                                  }%`,
+                                }}
+                              />
+                            </span>
+                            <span className="rank-sub">
+                              {holding.allocationPercent.toFixed(1)}% of portfolio ·{' '}
+                              {fmtSignedCurrency(holding.pnl)}
+                            </span>
+                          </span>
+                          <span className="rank-value">
+                            <strong>{fmtCurrency(holding.currentValue)}</strong>
+                            <span className={changeClass(holding.pnl)}>
+                              {fmtSignedPercent(holding.pnlPercent)}
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+
+                {analytics.yearly.length > 0 ? (
+                  <section className="card">
+                    <div className="card-head">
+                      <span className="section-title">Yearly investments</span>
+                      <span className="tiny muted">
+                        {analytics.yearly.length} year(s) of activity
+                      </span>
+                    </div>
+                    <div className="table-wrap" style={{ border: 0 }}>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Year</th>
+                            <th className="num">Transactions</th>
+                            <th className="num">Invested</th>
+                            <th className="num">Redeemed</th>
+                            <th className="num">Net</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {analytics.yearly.map((year) => (
+                            <tr key={year.year}>
+                              <td>
+                                <strong>{year.year}</strong>
+                              </td>
+                              <td className="num">{year.transactions}</td>
+                              <td className="num gain">{fmtCurrency(year.invested)}</td>
+                              <td className="num loss">{fmtCurrency(year.redeemed)}</td>
+                              <td className={`num ${changeClass(year.net)}`}>
+                                <strong>{fmtSignedCurrency(year.net)}</strong>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="tiny muted" style={{ marginTop: 12 }}>
+                      Total invested {fmtCurrency(analytics.totalInvestedOverTime)} ·
+                      redeemed {fmtCurrency(analytics.totalRedeemed)} ·
+                      average monthly investment{' '}
+                      {fmtCurrency(analytics.averageMonthlyInvestment)} across{' '}
+                      {analytics.activeMonths} active month(s).
+                    </div>
                   </section>
                 ) : null}
               </>
             )}
+
+            {recent.length > 0 ? (
+              <section className="card">
+                <div className="card-head">
+                  <span className="section-title">Recent transactions</span>
+                  <Link className="link-arrow" to="/transactions">
+                    View all →
+                  </Link>
+                </div>
+                <div className="recent-list">
+                  {recent.map((transaction) => (
+                    <div className="recent-row" key={transaction.id}>
+                      <span
+                        className={`tx-icon ${isInflow(transaction.kind) ? 'in' : 'out'}`}
+                      >
+                        {isInflow(transaction.kind) ? '↓' : '↑'}
+                      </span>
+                      <span className="grow" style={{ minWidth: 0 }}>
+                        <span className="tx-title">{transaction.schemeName}</span>
+                        <span className="tx-sub">
+                          {fmtDate(transaction.transactionDate)} ·{' '}
+                          {kindLabel(transaction.kind)} · {fmtUnits(transaction.units)} u
+                        </span>
+                      </span>
+                      <span
+                        className={`tx-amount ${isInflow(transaction.kind) ? 'gain' : 'loss'}`}
+                      >
+                        {isInflow(transaction.kind) ? '+' : '−'}
+                        {fmtCurrency(transaction.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
           </>
         ) : null}
       </div>
@@ -335,7 +549,42 @@ export default function DashboardPage() {
   );
 }
 
-function SummaryHero({ summary }: { summary: PortfolioSummary }) {
+function PerformerCard({
+  label,
+  holding,
+}: {
+  label: string;
+  holding: SchemeHoldingLike | null;
+}) {
+  return (
+    <div className="perf-card">
+      <span className="metric-label">{label}</span>
+      {holding ? (
+        <>
+          <div className="perf-name">{holding.schemeName}</div>
+          <div className={`perf-return ${changeClass(holding.pnlPercent)}`}>
+            {fmtSignedPercent(holding.pnlPercent)}
+          </div>
+          <div className="tiny muted">
+            {fmtSignedCurrency(holding.pnl)} unrealised
+          </div>
+        </>
+      ) : (
+        <div className="small muted">No active holding yet.</div>
+      )}
+    </div>
+  );
+}
+
+type SchemeHoldingLike = PortfolioSummary['holdings'][number];
+
+function SummaryHero({
+  summary,
+  analyticsFolios,
+}: {
+  summary: PortfolioSummary;
+  analyticsFolios: number;
+}) {
   const positive = summary.absolutePnl >= 0;
   return (
     <section className="hero-card">
@@ -355,7 +604,7 @@ function SummaryHero({ summary }: { summary: PortfolioSummary }) {
 
       <div className="hero-cells">
         <div className="hero-cell">
-          <span>Absolute P&amp;L</span>
+          <span>Unrealised P&amp;L</span>
           <strong>{fmtSignedCurrency(summary.absolutePnl)}</strong>
         </div>
         <div className="hero-cell">
@@ -363,13 +612,21 @@ function SummaryHero({ summary }: { summary: PortfolioSummary }) {
           <strong>{fmtPercent(summary.cagrPercent)}</strong>
         </div>
         <div className="hero-cell">
-          <span>Total units</span>
+          <span>Units held</span>
           <strong>{fmtUnits(summary.totalUnits)}</strong>
         </div>
         <div className="hero-cell">
-          <span>Schemes</span>
-          <strong>{summary.holdings.length}</strong>
+          <span>Schemes · folios</span>
+          <strong>
+            {summary.holdings.length} · {analyticsFolios || '—'}
+          </strong>
         </div>
+      </div>
+
+      <div className="hero-sub" style={{ marginTop: 14 }}>
+        {summary.hasLiveNav
+          ? 'Valuation uses live official AMFI NAVs.'
+          : 'Valuation uses average purchase cost where a live NAV is unavailable.'}
       </div>
     </section>
   );

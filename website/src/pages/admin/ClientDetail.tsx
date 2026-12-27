@@ -17,6 +17,7 @@ import {
   maskPan,
 } from '../../lib/format';
 import { summaryForTransactions } from '../../lib/portfolio';
+import { downloadClientStatementPdf } from '../../lib/reports';
 import type { PortfolioSummary, UserProfile } from '../../lib/types';
 
 /** Admin view of one client: profile plus a live-valued portfolio by PAN. */
@@ -70,9 +71,20 @@ export default function AdminClientDetailPage() {
       title={profile?.fullName || 'Client'}
       subtitle={profile?.email ?? decodeURIComponent(email)}
       actions={
-        <Link className="btn btn-outline btn-sm" to="/admin/clients">
-          ← All clients
-        </Link>
+        <>
+          {profile && summary ? (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => downloadClientStatementPdf(profile, summary)}
+            >
+              ↓ Statement PDF
+            </button>
+          ) : null}
+          <Link className="btn btn-outline btn-sm" to="/admin/clients">
+            ← All clients
+          </Link>
+        </>
       }
     >
       <div className="stack" style={{ gap: 16 }}>

@@ -141,12 +141,15 @@ export interface SyncResult {
   trigger: string;
   foliosMapped: number;
   unmappedRows: number;
+  source: string;
 }
 
 export interface SyncLogEntry {
   id: string;
   status: string;
   trigger: string;
+  source: string;
+  attachmentsParsed: number;
   startedAt?: Date | null;
   finishedAt?: Date | null;
   messagesScanned: number;
